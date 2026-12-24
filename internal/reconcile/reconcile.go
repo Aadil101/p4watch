@@ -78,6 +78,7 @@ func (r Result) Count() int { return len(r.Changes) }
 // filesystem event and no earlier result. Recheck is the cheap alternative for
 // when the changed paths are known.
 func Run(ctx context.Context, c *p4.Client) (Result, error) {
+	start := time.Now()
 	depot, err := c.DepotState(ctx)
 	if err != nil {
 		return Result{}, err
@@ -96,6 +97,7 @@ func Run(ctx context.Context, c *p4.Client) (Result, error) {
 	}
 	res.FullAt = res.At
 	res.lineEnd = le
+	res.Took = time.Since(start)
 	return res, nil
 }
 
