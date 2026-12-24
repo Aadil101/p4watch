@@ -24,6 +24,7 @@ jobs:
           - os: ubuntu-latest
             platform: bin.linux26x86_64
             exe: ""
+    name: ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     defaults:
@@ -65,4 +66,6 @@ jobs:
           p4d -V
 
       - run: go vet ./...
-      - run: go test -race ./...
+      # setup-go restores Go's cache, which includes old test results. -count=1
+      # ignores them, so the random tests get new seeds on every run.
+      - run: go test -race -count=1 ./...
