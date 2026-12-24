@@ -23,7 +23,11 @@ param(
   # Loading this twice must not add the segment twice.
   if (-not $global:P4WatchOldPrompt) { $global:P4WatchOldPrompt = $function:prompt }
   $sep = [IO.Path]::DirectorySeparatorChar
-  $inside = $Root.TrimEnd('\', '/') + $sep
+  # Let cd spell the root, because $PWD is compared against it below and cd
+  # rewrites what it is given (short names like RUNNER~1, relative paths).
+  Push-Location -LiteralPath $Root -ErrorAction Stop
+  $inside = $PWD.ProviderPath.TrimEnd('\', '/') + $sep
+  Pop-Location
 
   $function:global:prompt = {
     # Your own prompt goes first, so that it still sees the last exit code, and

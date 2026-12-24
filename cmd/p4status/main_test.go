@@ -121,7 +121,9 @@ func TestPowerShellPrompt(t *testing.T) {
 	program := strings.Join([]string{
 		"$ErrorActionPreference = 'Stop'",
 		`function global:prompt { "mine $global:LASTEXITCODE> " }`,
-		load(exe), load(exe),
+		load(exe),
+		"Set-Location " + q(dir),
+		strings.Replace(load(exe), q(root), "./ws", 1), // however the root is spelled
 		"$global:LASTEXITCODE = 7",
 		"foreach ($d in " + q(root) + "," + q(sub) + "," + q(sibling) + ") { Set-Location $d; prompt }",
 		load(filepath.Join(dir, "missing")),
