@@ -38,7 +38,7 @@ Our daemon is built to be the first thing that is **both correct and cheap to as
                      └────────────────────────────────┘
 ```
 
-The comparison is cheap because the server reports a size and content digest for every file (`p4 fstat -Ol`), so most files are settled by a `stat` alone (only files whose size still matches the server have to be read and hashed).
+The comparison is cheap because the server reports a size and content digest for every file at the revision you last synced (`p4 fstat -Ol` with `#have`), so most files are settled by a `stat` alone (only files whose size still matches the server have to be read and hashed).
 
 **Correctness comes first, speed second.** The daemon caches the result of a full reconcile pass and never reports a confident "clean" unless a pass has actually succeeded: until the first pass completes, or after one fails, its answer is *unknown* (`known: false`), which a caller must render differently from clean. A cheap wrong "all clear" is the exact failure this tool exists to avoid.
 
@@ -77,6 +77,7 @@ curl -s localhost:7778/summary
 ## Known gaps (v1 scope)
 
 - **Re-anchor efficiency.** Events now spare the daemon from re-scanning an idle workspace, but each re-anchor is still a *full* reconcile that re-hashes every same-size file, so a triggered pass is no faster than a one-shot reconcile tool. Hashing only the files an event actually touched (an incremental pass, with the full pass kept as the backstop) is the remaining optimization. The *served* answer is already O(1); this is the cost of the background pass only.
+- **Files already opened in Perforce are included.** A file you opened with `p4 edit` and then changed is reported as dirty, because it does differ from the depot. `p4 reconcile -n` leaves it out, because Perforce already knows about it.
 - **Text line-ending normalization.** Perforce stores the digest of the server-normalized form of text files, so a text file with foreign line endings can hash differently here even when Perforce would call it unchanged. Size-based detection is unaffected.
 - **Tagged (`-ztag`) output parsing**, not the marshalled `-G` format (a more robust parser is a planned future work).
 - **`.p4ignore`, view maps, and filetype special cases** are not yet applied.

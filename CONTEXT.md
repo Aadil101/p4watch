@@ -29,8 +29,9 @@ meaning. Use these terms in code, comments, commits, and issues.
 - **reconcile** — bare, this means the Perforce command `p4 reconcile`. For what
   the daemon does, say **reconcile pass** or **re-anchor**.
 - **depot state** — the server's view of what every file should be: size plus
-  content digest at the head revision, from `p4 fstat -Ol`. Not "server state",
-  not "remote".
+  content digest at the revision the workspace last synced (`#have`), from
+  `p4 fstat -Ol`. Not the head revision: another user's submit is not a local
+  change. Not "server state", not "remote".
 
 ## Core terms
 

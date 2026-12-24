@@ -24,8 +24,8 @@ type Client struct {
 }
 
 // DepotFile is what the SERVER says a file should be: its size and content
-// digest at the head revision.  `p4 fstat -Ol` hands us these in ~0.5s for
-// 100k files, so we never compute depot digests ourselves.
+// digest at the revision this workspace last synced. `p4 fstat -Ol` hands us
+// these in bulk, so we never compute depot digests ourselves.
 type DepotFile struct {
 	Size   int64
 	Digest string // uppercase MD5 hex, as Perforce reports it
@@ -53,11 +53,15 @@ func (c *Client) args(rest ...string) []string {
 // -ztag text parser is what v1 ships; switching to -G is known future work
 // (see the README's "Known gaps").
 func (c *Client) DepotState(ctx context.Context) (map[string]DepotFile, error) {
-	// -Ol  -> include fileSize + digest of the head revision.
+	// -Ol  -> include fileSize + digest.
 	// -T   -> restrict to the fields we parse, so a schema we don't expect
 	//         can't inject surprise lines.
-	// //client/... -> the whole workspace, in client syntax.
-	whole := fmt.Sprintf("//%s/...", c.Client)
+	// //client/...#have -> the whole workspace, in client syntax, at the
+	//         revisions it has synced. Without #have, fstat describes the head
+	//         revision, so another user's submit would look like a local change,
+	//         and a local change that happens to match head would look clean.
+	//         With it, the head* fields describe the synced revision too.
+	whole := fmt.Sprintf("//%s/...#have", c.Client)
 	cmd := exec.CommandContext(ctx, c.bin(),
 		c.args("-ztag", "fstat", "-Ol",
 			"-T", "clientFile fileSize digest headAction",
