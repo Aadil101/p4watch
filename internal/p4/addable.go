@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"fmt"
-	"os/exec"
 	"path/filepath"
 	"strings"
 )
@@ -50,7 +49,7 @@ func (c *Client) Addable(ctx context.Context, dirs []Dir, links []string) (map[s
 		in.WriteByte('\n')
 	}
 	// -n only previews. -f allows names with characters Perforce treats as syntax.
-	cmd := exec.CommandContext(ctx, c.bin(), c.args("-x", "-", "-ztag", "reconcile", "-n", "-a", "-f")...)
+	cmd := c.command(ctx, "-x", "-", "-ztag", "reconcile", "-n", "-a", "-f")
 	// From inside the workspace, so that a P4CONFIG file there applies. It may say
 	// what the ignore files are called.
 	cmd.Dir = c.Root
@@ -84,7 +83,7 @@ func meansNothingToAdd(warning string) bool {
 // with p4 add. Keys are case-folded as in DepotState.
 func (c *Client) Opened(ctx context.Context) (map[string]struct{}, error) {
 	whole := fmt.Sprintf("//%s/...", c.Client)
-	cmd := exec.CommandContext(ctx, c.bin(), c.args("-ztag", "fstat", "-Ro", "-T", "clientFile", whole)...)
+	cmd := c.command(ctx, "-ztag", "fstat", "-Ro", "-T", "clientFile", whole)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr

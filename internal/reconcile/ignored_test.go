@@ -4,8 +4,11 @@ import (
 	"context"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strings"
+	"sync"
 	"testing"
 
 	"github.com/Aadil101/p4watch/internal/p4"
@@ -93,6 +96,40 @@ func TestIgnoredAndUnmappedFilesAreLeftOut(t *testing.T) {
 		got, err := Recheck(ctx, c, full, []string{f})
 		require.NoError(t, err)
 		require.Equal(t, full.Changes, got.Changes, "recheck of %s alone", f)
+	}
+}
+
+// Other p4 commands on the same Windows machine used to make p4 overlook a new
+// link to a directory now and then, and so did the daemon.
+func TestNewLinkIsSeenWhileOtherP4CommandsRun(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("only p4 on Windows makes a test link in the temporary folder")
+	}
+	s := p4test.Start(t)
+	c := s.Workspace(t, "ws")
+	link := filepath.Join(c.Root, "dirlink")
+	writeFile(t, filepath.Join(c.Root, "src", "a.c"), "x\n")
+	if err := os.Symlink("src", link); err != nil {
+		t.Skipf("cannot make symlinks here: %v", err)
+	}
+
+	// These use the ordinary temporary folder, like a user's own commands.
+	ctx, stop := context.WithCancel(context.Background())
+	var others sync.WaitGroup
+	for range 3 {
+		others.Go(func() {
+			for ctx.Err() == nil {
+				_ = exec.Command("p4", "-p", c.Port, "-u", c.User, "info").Run()
+			}
+		})
+	}
+	defer others.Wait()
+	defer stop()
+
+	for i := range 150 {
+		got, err := c.Addable(ctx, nil, []string{link})
+		require.NoError(t, err)
+		require.Contains(t, got, strings.ToLower(link), "ask %d", i)
 	}
 }
 

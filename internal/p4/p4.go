@@ -10,8 +10,10 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 )
@@ -50,6 +52,27 @@ func (c *Client) args(rest ...string) []string {
 	return append(a, rest...)
 }
 
+// command prepares one p4 command. All of them go through here.
+//
+// On Windows each gets a temporary folder that no other program uses. p4 seems
+// to find out whether it can handle symlinks by making one in the temporary
+// folder, always under the same name. When two p4 commands do that at once, one
+// can conclude that it cannot, and then takes a link to a directory for a plain
+// directory, which here would hide a new link. The daemon runs one p4 command at
+// a time, so a folder per process is enough.
+func (c *Client) command(ctx context.Context, args ...string) *exec.Cmd {
+	cmd := exec.CommandContext(ctx, c.bin(), c.args(args...)...)
+	if runtime.GOOS == "windows" {
+		// Made again every time, because cleanup tools delete old temporary
+		// folders. If it cannot be made, the usual one is still good enough.
+		dir := filepath.Join(os.TempDir(), fmt.Sprintf("p4watch-%d", os.Getpid()))
+		if os.MkdirAll(dir, 0o700) == nil {
+			cmd.Env = append(os.Environ(), "TMP="+dir, "TEMP="+dir)
+		}
+	}
+	return cmd
+}
+
 // DepotState returns the server's view of the whole workspace, keyed by local
 // path in a case-normalized form (NTFS is case-insensitive).
 //
@@ -66,7 +89,7 @@ func (c *Client) DepotState(ctx context.Context) (map[string]DepotFile, error) {
 	//         and a local change that happens to match head would look clean.
 	//         With it, the head* fields describe the synced revision too.
 	whole := fmt.Sprintf("//%s/...#have", c.Client)
-	cmd := exec.CommandContext(ctx, c.bin(), c.args(append(fstatArgs, whole)...)...)
+	cmd := c.command(ctx, append(fstatArgs, whole)...)
 
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
@@ -101,7 +124,7 @@ func (c *Client) DepotStateUnder(ctx context.Context, paths []string) (map[strin
 		in.WriteByte(filepath.Separator)
 		in.WriteString("...#have\n")
 	}
-	cmd := exec.CommandContext(ctx, c.bin(), c.args(append([]string{"-x", "-"}, fstatArgs...)...)...)
+	cmd := c.command(ctx, append([]string{"-x", "-"}, fstatArgs...)...)
 	cmd.Stdin = strings.NewReader(in.String())
 
 	var stdout, stderr bytes.Buffer

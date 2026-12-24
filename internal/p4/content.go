@@ -5,7 +5,6 @@ import (
 	"bytes"
 	"context"
 	"fmt"
-	"os/exec"
 	"runtime"
 	"strings"
 )
@@ -53,7 +52,7 @@ const (
 
 // LineEnd asks the server for the workspace's LineEnd setting.
 func (c *Client) LineEnd(ctx context.Context) (LineEnd, error) {
-	cmd := exec.CommandContext(ctx, c.bin(), c.args("-ztag", "client", "-o")...)
+	cmd := c.command(ctx, "-ztag", "client", "-o")
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr

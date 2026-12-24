@@ -65,19 +65,31 @@ func Start(t *testing.T) *Server {
 	})
 
 	s := &Server{port: port, dir: dir}
+	require.NoError(t, os.Mkdir(s.tmp(), 0o755))
 	require.Eventually(t, func() bool {
-		return exec.Command("p4", "-p", port, "-u", "tester", "info").Run() == nil
+		return s.command("-p", port, "-u", "tester", "info").Run() == nil
 	}, 10*time.Second, 50*time.Millisecond, "p4d did not come up")
 
 	// Some server versions create a user on first use, but not for passwd itself,
 	// so run something else first. Recent servers then refuse a user without a
 	// password whatever security says.
-	_ = exec.Command("p4", "-p", port, "-u", "tester", "configure", "show").Run()
+	_ = s.command("-p", port, "-u", "tester", "configure", "show").Run()
 	const pw = "Throwaway-9x7\n"
 	s.Run(t, "", pw+pw, "passwd")
 	s.Run(t, "", pw, "login")
 	return s
 }
+
+// command prepares one p4 command with its own temporary folder, so that it
+// cannot upset p4 commands running elsewhere, or be upset by them. The daemon's
+// own commands do the same; see p4.Client.
+func (s *Server) command(args ...string) *exec.Cmd {
+	cmd := exec.Command("p4", args...)
+	cmd.Env = append(os.Environ(), "TMP="+s.tmp(), "TEMP="+s.tmp())
+	return cmd
+}
+
+func (s *Server) tmp() string { return filepath.Join(s.dir, "tmp") }
 
 // Run executes one p4 command and fails the test if it errors.
 func (s *Server) Run(t *testing.T, client, stdin string, args ...string) string {
@@ -86,7 +98,7 @@ func (s *Server) Run(t *testing.T, client, stdin string, args ...string) string 
 	if client != "" {
 		global = append(global, "-c", client)
 	}
-	cmd := exec.Command("p4", append(global, args...)...)
+	cmd := s.command(append(global, args...)...)
 	cmd.Stdin = strings.NewReader(stdin)
 	out, err := cmd.CombinedOutput()
 	require.NoError(t, err, "p4 %v: %s", args, out)
@@ -112,5 +124,5 @@ func (s *Server) WorkspaceWithLineEnd(t *testing.T, name, lineEnd string) *p4.Cl
 // Try executes one p4 command and ignores failure, for tests that throw
 // operations at a workspace without caring which ones apply.
 func (s *Server) Try(client string, args ...string) {
-	_ = exec.Command("p4", append([]string{"-p", s.port, "-u", "tester", "-c", client}, args...)...).Run()
+	_ = s.command(append([]string{"-p", s.port, "-u", "tester", "-c", client}, args...)...).Run()
 }
