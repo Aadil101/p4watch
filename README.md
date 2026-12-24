@@ -24,7 +24,7 @@ That is cheap enough to ask continuously: from a shell prompt, an editor, or an 
   every 2 min ───▶ full pass over everything ───┘
 ```
 
-Both paths compare files on disk with the size and digest Perforce holds for the revision you synced. A file whose size rules out a match has changed. Any other file has to be read and hashed. Text files are first converted back to the form Perforce stores, because syncing on Windows turns LF line endings into CRLF.
+Both paths compare files on disk with the size and digest Perforce holds for the revision you synced. A file whose size rules out a match has changed. Any other file has to be read and hashed. Text files are first converted back to the form Perforce stores, because syncing on Windows turns LF line endings into CRLF. Files that Perforce would not let you add, because of `.p4ignore` or the workspace's view, are left out.
 
 - **Asking is cheap** because the answer is already cached.
 - **Staying fresh is cheap** because an edit rechecks only the paths it touched. A full pass is not cheap: it reads nearly every file.
@@ -80,7 +80,7 @@ Measured on Windows with 100,000 files, mostly text, the Perforce server on the 
 
 Both tools are slower right after a sync, most likely because antivirus scans each new file when it is first opened.
 
-With the periodic full pass effectively off, the answer matched `p4 reconcile -n` path for path when freshly synced, after 300 files were touched without `p4 edit`, and after they were restored. Automated tests also compare the two on text, UTF-8, UTF-16, and symlinks, under every `LineEnd` setting. Other tests make random edits, moves, and syncs, then require a recheck and a full pass to agree exactly.
+With the periodic full pass effectively off, the answer matched `p4 reconcile -n` path for path when freshly synced, after 300 files were touched without `p4 edit`, and after they were restored. Automated tests also compare the two on text, UTF-8, UTF-16, and symlinks under every `LineEnd` setting, and on ignored files. Other tests make random edits, moves, and syncs, then require a recheck and a full pass to agree exactly.
 
 ## Known gaps
 
@@ -89,14 +89,14 @@ p4watch is read-only and covers one workspace. It is built for Windows. It also 
 **The answer can differ from `p4 reconcile`:**
 
 - Files opened with `p4 edit` and then changed count as different here. `p4 reconcile -n` leaves them out.
-- `.p4ignore` and view maps are not applied yet, so ignored files and files outside the view count as added.
 - Two rarer file types can look changed when they are not: `unicode` in a character set other than UTF-8, and `apple`.
 
 **The answer can lag:**
 
-- A command that changes only the server's records (such as `p4 sync -k`) produces no file event, so it can take until the next full pass to show.
+- A command that changes only the server's records (such as `p4 sync -k`, or editing the workspace's view) produces no file event, so it can take until the next full pass to show.
+- Editing an ignore file applies at once if its name contains `p4ignore`. Under any other name, it applies at the next full pass.
 - macOS can miss file events under heavy activity, also until the next full pass.
-- Past 1000 changed paths at once, the daemon runs full passes instead of rechecks, so a very large sync triggers several in a row. The answer is marked stale meanwhile.
+- Past 1000 changed paths at once, the daemon runs full passes instead of rechecks, so a very large sync triggers several in a row. So can a large build, even if all its output is ignored. The answer is marked stale meanwhile.
 
 **On Windows,** folders above the workspace can't be renamed while the daemon runs. Folders inside it can.
 

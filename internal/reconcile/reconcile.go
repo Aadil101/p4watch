@@ -31,7 +31,7 @@ type Kind uint8
 
 const (
 	Modified Kind = iota // exists on disk and in depot, content differs
-	Added                // exists on disk, not in depot (or depot has it deleted)
+	Added                // exists on disk, not synced, and could be added
 	Deleted              // in depot, missing on disk
 )
 
@@ -86,10 +86,17 @@ func Run(ctx context.Context, c *p4.Client) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
-	res, err := diff(ctx, []string{c.Root}, depot, le)
+	roots := []string{c.Root}
+	res, err := diff(ctx, roots, depot, le)
+	if err != nil {
+		return Result{}, err
+	}
+	if res.Changes, err = dropUnaddable(ctx, c, res.Changes, roots, depot); err != nil {
+		return Result{}, err
+	}
 	res.FullAt = res.At
 	res.lineEnd = le
-	return res, err
+	return res, nil
 }
 
 // Recheck updates prev by re-deciding only the given paths and whatever is
@@ -129,6 +136,9 @@ func Recheck(ctx context.Context, c *p4.Client, prev Result, paths []string) (Re
 	}
 	res, err := diff(ctx, paths, depot, prev.lineEnd)
 	if err != nil {
+		return Result{}, err
+	}
+	if res.Changes, err = dropUnaddable(ctx, c, res.Changes, paths, depot); err != nil {
 		return Result{}, err
 	}
 	for _, ch := range prev.Changes {

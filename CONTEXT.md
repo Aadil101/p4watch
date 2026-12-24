@@ -39,7 +39,9 @@ meaning. Use these terms in code, comments, commits, and issues.
 
 ## Core terms
 
-- **dirty set**: the files that differ from depot state. The daemon's output.
+- **dirty set**: the files that differ from depot state, leaving out new files that
+  are **unaddable**: ignored (`.p4ignore`) or outside the workspace's view. The
+  daemon's output.
 - **settled**: a file whose clean or dirty verdict has been decided. A size that
   rules out a match settles it as dirty without opening it; otherwise it must be
   hashed, in its stored form. In a mostly clean workspace a re-anchor hashes

@@ -25,7 +25,9 @@ import (
 	"context"
 	"log"
 	"maps"
+	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -176,6 +178,7 @@ func (s *Server) Run(ctx context.Context) {
 		events: func() bool {
 			paths, whole := tw.take()
 			defer tw.settled()
+			whole = whole || changesIgnoreRules(paths)
 			for _, p := range s.refresh(ctx, paths, whole) {
 				fresh[p] = struct{}{}
 			}
@@ -187,6 +190,14 @@ func (s *Server) Run(ctx context.Context) {
 			s.refresh(ctx, paths, false)
 			return len(due) > 0
 		},
+	})
+}
+
+// changesIgnoreRules reports whether any of the paths looks like an ignore file.
+// Its rules decide about other files, which no event will mention.
+func changesIgnoreRules(paths []string) bool {
+	return slices.ContainsFunc(paths, func(p string) bool {
+		return strings.Contains(strings.ToLower(filepath.Base(p)), "p4ignore")
 	})
 }
 
