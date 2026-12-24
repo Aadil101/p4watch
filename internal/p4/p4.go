@@ -54,7 +54,7 @@ func (c *Client) args(rest ...string) []string {
 //
 // It uses tagged output (`-ztag`) rather than -G marshalled Python dicts. The
 // -ztag text parser is what v1 ships; switching to -G is known future work
-// (see the README's "Known gaps").
+// (see docs/adr/0002).
 func (c *Client) DepotState(ctx context.Context) (map[string]DepotFile, error) {
 	// -Ol  -> include fileSize + digest.
 	// -T   -> restrict to the fields we parse, so a schema we don't expect
