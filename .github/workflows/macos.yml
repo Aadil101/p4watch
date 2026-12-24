@@ -1,0 +1,17 @@
+# Apart from CI because GitHub is often short of Macs and cancels the job before
+# it starts, which would mark the whole run as failed.
+name: macOS
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  macos:
+    uses: ./.github/workflows/test.yml
+    with:
+      os: macos-latest
+      platform: bin.macosx12arm64

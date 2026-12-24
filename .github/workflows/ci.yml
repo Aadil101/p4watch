@@ -8,64 +8,17 @@ permissions:
   contents: read
 
 jobs:
-  test:
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: windows-latest
-            platform: bin.ntx64
-            exe: .exe
-          - os: macos-latest
-            platform: bin.macosx12arm64
-            exe: ""
-          # Not a target, but the only place the fsnotify watcher is tested
-          # without the backstop's help: on macOS it misses events.
-          - os: ubuntu-latest
-            platform: bin.linux26x86_64
-            exe: ""
-    name: ${{ matrix.os }}
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
-    defaults:
-      run:
-        shell: bash
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-go@v7
-        with:
-          go-version-file: go.mod
+  windows:
+    uses: ./.github/workflows/test.yml
+    with:
+      os: windows-latest
+      platform: bin.ntx64
+      exe: .exe
 
-      # Perforce patches a release in place, so a checksum written down here
-      # would break on every patch. Check against the list published beside it.
-      - name: Install Perforce
-        env:
-          URL: https://cdist2.perforce.com/perforce/r26.2/${{ matrix.platform }}
-          EXE: ${{ matrix.exe }}
-        run: |
-          mkdir -p "$RUNNER_TEMP/perforce"
-          cd "$RUNNER_TEMP/perforce"
-          for f in "p4$EXE" "p4d$EXE" SHA256SUMS; do
-            curl -fsS --retry 3 --retry-all-errors -o "$f" "$URL/$f"
-          done
-          for f in "p4$EXE" "p4d$EXE"; do
-            want=$(awk -v f="*$f" '$2 == f { print $1 }' SHA256SUMS)
-            got=$(openssl dgst -sha256 -r "$f" | cut -d' ' -f1)
-            if [ "$want" != "$got" ]; then
-              echo "$f: checksum is $got, want '$want'"
-              exit 1
-            fi
-          done
-          chmod +x "p4$EXE" "p4d$EXE"
-          echo "$RUNNER_TEMP/perforce" >> "$GITHUB_PATH"
-
-      # The tests skip when these are not on PATH, which would look like a pass.
-      - name: Check that Perforce runs
-        run: |
-          p4 -V
-          p4d -V
-
-      - run: go vet ./...
-      # setup-go restores Go's cache, which includes old test results. -count=1
-      # ignores them, so the random tests get new seeds on every run.
-      - run: go test -race -count=1 ./...
+  # The only place the fsnotify watcher is tested without the backstop's help: on
+  # macOS it misses events.
+  linux:
+    uses: ./.github/workflows/test.yml
+    with:
+      os: ubuntu-latest
+      platform: bin.linux26x86_64

@@ -1,5 +1,7 @@
 # p4watch - fsmonitor for Perforce
 
+[![CI](https://github.com/Aadil101/p4watch/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Aadil101/p4watch/actions/workflows/ci.yml)
+
 A background daemon that answers **"what in my workspace differs from the server?"** for a Perforce client, and serves the answer over a local endpoint in constant time.
 
 Think `git status`, but for Perforce, where the equivalent question is genuinely expensive.
@@ -112,6 +114,8 @@ p4:*3 PS C:\path\to\workspace>
 | `p4:*3` | 3 files differ |
 | `p4:*3?` | 3 files differed, but the daemon's latest pass failed |
 | `p4:?` | unknown: the daemon is down, still starting, or failing |
+
+Measured in the 100k-file workspace above, it adds about 12 ms to a prompt in Windows PowerShell 5.1 and 16 ms in PowerShell 7 (medians, 32 ms at worst over 1,800 prompts). Nearly all of that is starting a process. The first prompt in a new shell takes longer.
 
 ### Tests
 
