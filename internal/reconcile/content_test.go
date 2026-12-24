@@ -3,11 +3,13 @@ package reconcile
 import (
 	"bytes"
 	"encoding/binary"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"testing/iotest"
+	"time"
 	"unicode/utf16"
 
 	"github.com/Aadil101/p4watch/internal/p4"
@@ -91,7 +93,7 @@ func TestRunAgreesWithP4ReconcileOnConvertedFiles(t *testing.T) {
 			s.Run(t, ws.Client, "", "sync")
 			// Under mac and share, p4 reconcile itself objects to the lone CR in
 			// the "b" files, so agreeing with it is the test there too.
-			assert.Equal(t, p4Dirty(t, s, ws), dirty(t, ws), "freshly synced")
+			assertP4Agrees(t, s, ws, "freshly synced")
 
 			for name, content := range variants {
 				p := filepath.Join(ws.Root, name)
@@ -109,11 +111,27 @@ func TestRunAgreesWithP4ReconcileOnConvertedFiles(t *testing.T) {
 				replace("link-to-file", func(p string) { writeFile(t, p, "a-synced\n") })
 				replace("file-to-link", func(p string) { require.NoError(t, os.Symlink("a-synced", p)) })
 			}
-			want := p4Dirty(t, s, ws)
-			require.NotEmpty(t, want)
-			assert.Equal(t, want, dirty(t, ws), "after writing the variants")
+			got := assertP4Agrees(t, s, ws, "after writing the variants")
+			assert.NotEmpty(t, got)
 		})
 	}
+}
+
+// assertP4Agrees makes one pass, checks it against p4 reconcile, and returns it.
+//
+// Only p4 may be asked again. On Windows it has reported symlinks it had just
+// synced as changed, then not reported them moments later. A disagreement that
+// lasts is still a failure.
+func assertP4Agrees(t *testing.T, s *p4test.Server, c *p4.Client, when string) map[string]string {
+	t.Helper()
+	got := dirty(t, c)
+	want := p4Dirty(t, s, c)
+	for deadline := time.Now().Add(10 * time.Second); !maps.Equal(want, got) && time.Now().Before(deadline); {
+		time.Sleep(250 * time.Millisecond)
+		want = p4Dirty(t, s, c)
+	}
+	assert.Equal(t, want, got, when)
+	return got
 }
 
 // p4Dirty is dirty as p4 reconcile sees it.
