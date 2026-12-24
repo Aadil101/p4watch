@@ -60,7 +60,16 @@ Working today:
 - Depot comparison via `p4 fstat -Ol`, size-first with hash-on-match.
 - Honest failure states (`known` / `stale`) instead of false "clean".
 
-Verified against a 100k-file local Perforce server: `/summary` responds in ~0.7 ms from cache, and the reported dirty set matches `p4 reconcile -n` path-for-path, including changes made behind Perforce's back that `p4 opened` does not see. With the backstop set to 5 minutes, creating and deleting a file each updated the answer within a few seconds off the filesystem event alone, proving the update came from the event path rather than the poll.
+Verified on Windows against a 100,005-file workspace with the Perforce server on the same PC (i5-12600K, warm cache). With the backstop effectively off, the dirty set matched `p4 reconcile -n` path-for-path after edits made without `p4 edit`, after restoring them, and after re-syncing 300 files:
+
+| | time |
+|---|---|
+| `p4 reconcile -n` | 12 to 14.5 s |
+| full pass | 5.9 s, plus the depot query |
+| recheck of 1 to 7 changed files | ~40 ms |
+| edit to updated answer | ~0.55 s, of which 0.5 s is the debounce |
+
+`/summary` itself answers from cache in ~0.7 ms (measured on an earlier version; the endpoint still only reads the cached result).
 
 ## Running it
 
@@ -81,13 +90,13 @@ curl -s localhost:7778/summary
 
 `-backstop` is the periodic safety-net interval for a full pass, and `-debounce` is how long the watcher waits for edits to settle before rechecking them. Between these, filesystem events drive normal refreshes and the backstop only has to cover changes the event stream misses.
 
-In a 50k-file workspace on an M-series MacBook with a local server, rechecking one edited file takes ~40 ms, against ~950 ms for a full pass.
-
 The recheck is tested against the full pass: random edits, deletes, directory moves, syncs, and other people's submits, after which both must give exactly the same answer.
 
 ## Known gaps (v1 scope)
 
 - **Changes only the server can see.** A Perforce command can change what the workspace has synced without touching a file (`p4 sync -k`, for example). No event reports that, so it can take until the next recheck or backstop to show.
+- **Blocks some directory renames on Windows.** Every directory has its own watch, which holds it open, and Windows refuses to rename a directory while anything beneath it is open. So a directory that has subdirectories cannot be renamed or moved while the daemon runs. Deleting works, as does renaming a directory with no subdirectories. A single recursive watch on the workspace root should fix this and is the next piece of work.
+- **Very large syncs cause back-to-back full passes.** Past 1000 changed paths the daemon stops rechecking individually. During a 3-minute sync of 100k files it ran 19 full passes, and settled on the right answer about 6 seconds after the sync ended.
 - **macOS is for development only.** fsnotify's kqueue backend holds a file descriptor per file and silently misses some changes under heavy churn, so there the backstop does more of the work.
 - **Files already opened in Perforce are included.** A file you opened with `p4 edit` and then changed is reported as dirty, because it does differ from the depot. `p4 reconcile -n` leaves it out, because Perforce already knows about it.
 - **Text line-ending normalization.** Perforce stores the digest of the server-normalized form of text files, so a text file with foreign line endings can hash differently here even when Perforce would call it unchanged. Size-based detection is unaffected.

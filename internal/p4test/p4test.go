@@ -69,7 +69,10 @@ func Start(t *testing.T) *Server {
 		return exec.Command("p4", "-p", port, "-u", "tester", "info").Run() == nil
 	}, 10*time.Second, 50*time.Millisecond, "p4d did not come up")
 
-	// Recent servers refuse a user without a password whatever security says.
+	// Some server versions create a user on first use, but not for passwd itself,
+	// so run something else first. Recent servers then refuse a user without a
+	// password whatever security says.
+	_ = exec.Command("p4", "-p", port, "-u", "tester", "configure", "show").Run()
 	const pw = "Throwaway-9x7\n"
 	s.Run(t, "", pw+pw, "passwd")
 	s.Run(t, "", pw, "login")

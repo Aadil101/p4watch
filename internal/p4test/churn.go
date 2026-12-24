@@ -100,7 +100,8 @@ func NewChurn(t *testing.T, seed uint64) *Churn {
 		{"submit by someone else", func() { write(file(theirs)); submit(theirs) }},
 		{"sync", func() { perforce("sync") }},
 		{"force sync", func() { perforce("sync", "-f") }},
-		{"revert to synced", func() { perforce("clean") }},
+		// Without a path, clean looks in the current directory, not the workspace.
+		{"revert to synced", func() { perforce("clean", "//"+mine.Client+"/...") }},
 	}
 	return &Churn{Mine: mine, rng: rng, ops: ops}
 }
