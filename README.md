@@ -20,7 +20,7 @@ Our daemon is built to be the first thing that is **both correct and cheap to as
 ## How it works
 
 ```
-                   file events (fsnotify)
+                   file events (OS file watch)
                           │  debounced trigger
                           ▼
                   ┌───────────────────────────────────────────┐
@@ -42,21 +42,23 @@ The comparison is cheap because the server reports a size and content digest for
 
 **Correctness comes first, speed second.** The daemon caches the result of a full reconcile pass and never reports a confident "clean" unless a pass has actually succeeded: until the first pass completes, or after one fails, its answer is *unknown* (`known: false`), which a caller must render differently from clean. A cheap wrong "all clear" is the exact failure this tool exists to avoid.
 
-**Freshness comes from two sources, and only one of them is load-bearing.** A filesystem watch (fsnotify) says which paths to look at again, so the answer tracks an edit within about the debounce interval, at a cost proportional to the edit. A periodic *backstop* runs the full pass regardless, so a change that produced no event can never keep the answer wrong for longer than the backstop interval. Events shrink the staleness window; the backstop, not the events, is the correctness guarantee. An idle workspace costs nothing between backstops.
+**Freshness comes from two sources, and only one of them is load-bearing.** A filesystem watch says which paths to look at again, so the answer tracks an edit within about the debounce interval, at a cost proportional to the edit. A periodic *backstop* runs the full pass regardless, so a change that produced no event can never keep the answer wrong for longer than the backstop interval. Events shrink the staleness window; the backstop, not the events, is the correctness guarantee. An idle workspace costs nothing between backstops.
 
 **An event says where to look, never what happened.** The recheck forgets what it knew about each mentioned path (and everything beneath it) and decides again from the disk and the server:
 
 - Undoing an edit, repeating an event, or getting events out of order all lead to the same answer.
 - The server is asked for the synced revision each time rather than remembering it, because `p4 sync` changes both sides. Against a remembered baseline, every synced file would look like a local edit.
 - A newly dirty file is looked at once more a couple of seconds later. During a sync, a file reaches the disk before the server records that the workspace has it.
-- When paths are not enough, the daemon runs the full pass: after dropped events, past 1000 changed paths, after a failed pass, or if a directory cannot be watched.
+- When paths are not enough, the daemon runs the full pass: after dropped events, past 1000 changed paths, after a failed pass, or once the watch itself has failed.
+
+**On Windows, one recursive watch covers the whole workspace** (`ReadDirectoryChangesW` on the root). A watch per directory would hold every directory open, and Windows would then refuse to rename any directory that has subdirectories. The price is a single event buffer for the whole tree, which a fast enough burst can overflow. Windows reports that, and the daemon answers it with a full pass. In testing, a 100k-file sync did not overflow it; creating and deleting 20,000 files in a few seconds sometimes did, and the answer recovered each time. Other platforms use fsnotify.
 
 ## Status
 
 Working today:
 
 - Event-driven daemon (`cmd/p4watchd`) with `/summary`, `/status`, `/healthz`.
-- Filesystem watch (fsnotify) triggers a debounced recheck of just the changed paths; a periodic full pass bounds staleness if an event is missed, and a dropped-events signal forces a full pass immediately.
+- Filesystem watch triggers a debounced recheck of just the changed paths; a periodic full pass bounds staleness if an event is missed, and a dropped-events signal forces a full pass immediately.
 - Depot comparison via `p4 fstat -Ol`, size-first with hash-on-match.
 - Honest failure states (`known` / `stale`) instead of false "clean".
 
@@ -95,8 +97,8 @@ The recheck is tested against the full pass: random edits, deletes, directory mo
 ## Known gaps (v1 scope)
 
 - **Changes only the server can see.** A Perforce command can change what the workspace has synced without touching a file (`p4 sync -k`, for example). No event reports that, so it can take until the next recheck or backstop to show.
-- **Blocks some directory renames on Windows.** Every directory has its own watch, which holds it open, and Windows refuses to rename a directory while anything beneath it is open. So a directory that has subdirectories cannot be renamed or moved while the daemon runs. Deleting works, as does renaming a directory with no subdirectories. A single recursive watch on the workspace root should fix this and is the next piece of work.
-- **Very large syncs cause back-to-back full passes.** Past 1000 changed paths the daemon stops rechecking individually. During a 3-minute sync of 100k files it ran 19 full passes, and settled on the right answer about 6 seconds after the sync ended.
+- **Directories above the workspace cannot be renamed while the daemon runs (Windows).** The watch holds the workspace root open, and Windows refuses to rename a directory while anything beneath it is open. Everything inside the workspace can be renamed freely.
+- **Very large syncs cause back-to-back full passes.** Past 1000 changed paths the daemon stops rechecking individually. Syncing 100k files (about 3 minutes) caused 17 to 19 of them, and the answer settled 6 to 8 seconds after the sync ended.
 - **macOS is for development only.** fsnotify's kqueue backend holds a file descriptor per file and silently misses some changes under heavy churn, so there the backstop does more of the work.
 - **Files already opened in Perforce are included.** A file you opened with `p4 edit` and then changed is reported as dirty, because it does differ from the depot. `p4 reconcile -n` leaves it out, because Perforce already knows about it.
 - **Text line-ending normalization.** Perforce stores the digest of the server-normalized form of text files, so a text file with foreign line endings can hash differently here even when Perforce would call it unchanged. Size-based detection is unaffected.

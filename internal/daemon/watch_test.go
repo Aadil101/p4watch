@@ -8,7 +8,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/fsnotify/fsnotify"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -83,7 +82,7 @@ func TestWatcherCoversNewDirectoryTrees(t *testing.T) {
 			require.True(t, poked(tw, 2*time.Second), "the new directory itself")
 			settle(tw)
 
-			assert.Contains(t, tw.w.WatchList(), deep)
+			assertWatched(t, tw, deep)
 			touch(t, filepath.Join(deep, "new.txt"))
 			assert.True(t, poked(tw, 2*time.Second), "change deep inside the new tree")
 		})
@@ -101,7 +100,12 @@ func TestWatcherSkipsNewMetadataDirs(t *testing.T) {
 	require.True(t, poked(tw, 2*time.Second))
 	settle(tw)
 
-	assert.NotContains(t, tw.w.WatchList(), meta)
+	assertNotWatched(t, tw, meta)
+	touch(t, filepath.Join(meta, "db"))
+	assert.False(t, poked(tw, quiet), "change inside a metadata directory")
+	paths, whole := tw.take()
+	assert.NotContains(t, paths, filepath.Join(meta, "db"))
+	assert.False(t, whole)
 }
 
 func TestWatcherTake(t *testing.T) {
@@ -133,26 +137,6 @@ func TestWatcherTake(t *testing.T) {
 	assert.True(t, whole, "an unwatchable directory makes every pass a full one")
 }
 
-// Losing events can mean losing the news that a directory exists, so recovery
-// has to find it and watch it as well as asking for a full pass.
-func TestWatcherRecoversFromDroppedEvents(t *testing.T) {
-	root := t.TempDir()
-	lost := filepath.Join(root, "lost")
-	require.NoError(t, os.Mkdir(lost, 0o755))
-	tw := startWatcher(t, root)
-	require.NoError(t, tw.w.Remove(lost)) // as if its Create event never came
-
-	tw.recoverFrom(fsnotify.ErrEventOverflow)
-	select {
-	case <-tw.force:
-	case <-time.After(2 * time.Second):
-		t.Fatal("no forced pass after dropped events")
-	}
-	_, whole := tw.take()
-	assert.True(t, whole)
-	assert.Contains(t, tw.w.WatchList(), lost)
-}
-
 // A name can be reused after the directory that had it moves away, and the watch
 // that followed the old directory must not pass for one on the new directory.
 func TestWatcherCoversReusedDirectoryName(t *testing.T) {
@@ -168,4 +152,26 @@ func TestWatcherCoversReusedDirectoryName(t *testing.T) {
 
 	touch(t, filepath.Join(deep, "new.txt"))
 	assert.True(t, poked(tw, 2*time.Second), "change in the new directory")
+}
+
+// Watching must not get in the way of the person using the workspace. Windows
+// refuses to rename a directory while anything beneath it is held open.
+func TestWatcherAllowsDirectoryRenames(t *testing.T) {
+	root := t.TempDir()
+	require.NoError(t, os.MkdirAll(filepath.Join(root, "p", "a", "b", "c"), 0o755))
+	tw := startWatcher(t, root)
+
+	was, is := filepath.Join(root, "p", "a"), filepath.Join(root, "p", "a2")
+	require.NoError(t, os.Rename(was, is))
+	settle(tw)
+	paths, _ := tw.take()
+	assert.Contains(t, paths, was)
+	assert.Contains(t, paths, is)
+
+	deep := filepath.Join(is, "b", "c", "new.txt")
+	touch(t, deep)
+	require.True(t, poked(tw, 2*time.Second), "change deep inside the renamed directory")
+	settle(tw)
+	paths, _ = tw.take()
+	assert.Contains(t, paths, deep)
 }
