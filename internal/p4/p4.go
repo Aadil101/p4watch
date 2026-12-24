@@ -95,8 +95,11 @@ func (c *Client) DepotStateUnder(ctx context.Context, paths []string) (map[strin
 			return nil, fmt.Errorf("p4 fstat: path contains a line break: %q", p)
 		}
 		p = escapePath.Replace(p)
-		in.WriteString(p + "#have\n")
-		in.WriteString(p + string(filepath.Separator) + "...#have\n")
+		in.WriteString(p)
+		in.WriteString("#have\n")
+		in.WriteString(p)
+		in.WriteByte(filepath.Separator)
+		in.WriteString("...#have\n")
 	}
 	cmd := exec.CommandContext(ctx, c.bin(), c.args(append([]string{"-x", "-"}, fstatArgs...)...)...)
 	cmd.Stdin = strings.NewReader(in.String())
@@ -107,7 +110,7 @@ func (c *Client) DepotStateUnder(ctx context.Context, paths []string) (map[strin
 	if err := cmd.Run(); err != nil {
 		return nil, fmt.Errorf("p4 fstat: %w: %s", err, strings.TrimSpace(stderr.String()))
 	}
-	for _, line := range strings.Split(stderr.String(), "\n") {
+	for line := range strings.SplitSeq(stderr.String(), "\n") {
 		if line = strings.TrimSpace(line); line != "" && !meansAbsent(line) {
 			return nil, fmt.Errorf("p4 fstat: %s", line)
 		}
@@ -190,12 +193,9 @@ func parseTag(line string) (key, val string, ok bool) {
 	if !strings.HasPrefix(line, prefix) {
 		return "", "", false
 	}
-	rest := line[len(prefix):]
-	sp := strings.IndexByte(rest, ' ')
-	if sp < 0 {
-		return rest, "", true // key present, empty value
-	}
-	return rest[:sp], rest[sp+1:], true
+	// With no space, the key is present and its value is empty.
+	key, val, _ = strings.Cut(line[len(prefix):], " ")
+	return key, val, true
 }
 
 // normPath case-folds a local path so lookups survive NTFS case-insensitivity.

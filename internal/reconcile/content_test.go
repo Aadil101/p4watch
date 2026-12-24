@@ -138,7 +138,7 @@ func assertP4Agrees(t *testing.T, s *p4test.Server, c *p4.Client, when string) m
 func p4Dirty(t *testing.T, s *p4test.Server, c *p4.Client) map[string]string {
 	t.Helper()
 	got := map[string]string{}
-	for _, line := range strings.Split(s.Run(t, c.Client, "", "reconcile", "-n", "//"+c.Client+"/..."), "\n") {
+	for line := range strings.SplitSeq(s.Run(t, c.Client, "", "reconcile", "-n", "//"+c.Client+"/..."), "\n") {
 		if path, what, ok := strings.Cut(strings.TrimSpace(line), "#"); ok {
 			_, kind, _ := strings.Cut(what, "opened for ")
 			got[strings.ToLower(path[strings.LastIndex(path, "/")+1:])] = kind

@@ -67,7 +67,7 @@ func TestLoopCoalescesBurst(t *testing.T) {
 	h := startLoop(t, Config{Debounce: 30 * time.Millisecond, MaxWait: time.Second, Backstop: time.Hour})
 	h.waitForCount(t, 1, time.Second) // initial
 
-	for i := 0; i < 8; i++ {
+	for range 8 {
 		h.pokes <- struct{}{}
 	}
 	h.waitForCount(t, 2, time.Second) // the coalesced pass

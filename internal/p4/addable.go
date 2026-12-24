@@ -38,13 +38,16 @@ func (c *Client) Addable(ctx context.Context, dirs []Dir, links []string) (map[s
 			wildcard = "..."
 		}
 		in.WriteString(strings.TrimSuffix(escapePath.Replace(d.Path), string(filepath.Separator)))
-		in.WriteString(string(filepath.Separator) + wildcard + "\n")
+		in.WriteByte(filepath.Separator)
+		in.WriteString(wildcard)
+		in.WriteByte('\n')
 	}
 	for _, p := range links {
 		if strings.ContainsAny(p, "\r\n") {
 			return nil, fmt.Errorf("p4 reconcile: path contains a line break: %q", p)
 		}
-		in.WriteString(escapePath.Replace(p) + "\n")
+		in.WriteString(escapePath.Replace(p))
+		in.WriteByte('\n')
 	}
 	// -n only previews. -f allows names with characters Perforce treats as syntax.
 	cmd := exec.CommandContext(ctx, c.bin(), c.args("-x", "-", "-ztag", "reconcile", "-n", "-a", "-f")...)
@@ -59,7 +62,7 @@ func (c *Client) Addable(ctx context.Context, dirs []Dir, links []string) (map[s
 		return nil, fmt.Errorf("p4 reconcile: %w: %s", err, strings.TrimSpace(stderr.String()))
 	}
 	found := clientFiles(stdout.String())
-	for _, line := range strings.Split(stderr.String(), "\n") {
+	for line := range strings.SplitSeq(stderr.String(), "\n") {
 		line = strings.TrimSpace(line)
 		if path, ok := strings.CutSuffix(line, " - can't reconcile filename with illegal characters."); ok {
 			found[normPath(path)] = struct{}{} // it cannot be added, but it is there
@@ -88,7 +91,7 @@ func (c *Client) Opened(ctx context.Context) (map[string]struct{}, error) {
 	if err := cmd.Run(); err != nil {
 		return nil, fmt.Errorf("p4 fstat -Ro: %w: %s", err, strings.TrimSpace(stderr.String()))
 	}
-	for _, line := range strings.Split(stderr.String(), "\n") {
+	for line := range strings.SplitSeq(stderr.String(), "\n") {
 		line = strings.TrimSpace(line)
 		if line != "" && !meansAbsent(line) && !strings.HasSuffix(line, "file(s) not opened on this client.") {
 			return nil, fmt.Errorf("p4 fstat -Ro: %s", line)
@@ -100,7 +103,7 @@ func (c *Client) Opened(ctx context.Context) (map[string]struct{}, error) {
 // clientFiles collects the clientFile fields of tagged output.
 func clientFiles(out string) map[string]struct{} {
 	files := make(map[string]struct{})
-	for _, line := range strings.Split(out, "\n") {
+	for line := range strings.SplitSeq(out, "\n") {
 		if key, val, ok := parseTag(strings.TrimRight(line, "\r")); ok && key == "clientFile" {
 			files[normPath(val)] = struct{}{}
 		}

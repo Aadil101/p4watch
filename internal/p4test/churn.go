@@ -48,7 +48,7 @@ func NewChurn(t *testing.T, seed uint64) *Churn {
 	names := []string{"f1", "f2", "f#3%.txt", "Mixed Case", "x", "ignored"}
 	pick := func(from []string) string { return from[rng.IntN(len(from))] }
 	file := func(c *p4.Client) string { return filepath.Join(c.Root, pick(dirs), pick(names)) }
-	content := func() []byte { return []byte(fmt.Sprintf("content %d\n", rng.IntN(4))) }
+	content := func() []byte { return fmt.Appendf(nil, "content %d\n", rng.IntN(4)) }
 	write := func(p string) {
 		// Any of these can fail when a name is taken by the other kind of
 		// entry. That is fine: the comparison only cares about what is there.
