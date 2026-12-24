@@ -36,9 +36,23 @@ func TestWatcherRecoversFromDroppedEvents(t *testing.T) {
 	select {
 	case <-tw.force:
 	case <-time.After(2 * time.Second):
-		t.Fatal("no forced pass after dropped events")
+		require.FailNow(t, "no forced pass after dropped events")
 	}
 	_, whole := tw.take()
 	assert.True(t, whole)
 	assert.Contains(t, tw.w.WatchList(), lost)
+}
+
+// An event that does not say where it happened must lead to a full pass, and
+// must not put an empty path among those to recheck.
+func TestWatcherChecksEverythingAfterEventWithoutPath(t *testing.T) {
+	tw := startWatcher(t, t.TempDir())
+	settle(tw)
+	tw.take()
+
+	tw.handle(fsnotify.Event{Op: fsnotify.Remove})
+	require.True(t, poked(tw, 2*time.Second))
+	paths, whole := tw.take()
+	assert.True(t, whole)
+	assert.Empty(t, paths)
 }

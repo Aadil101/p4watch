@@ -123,25 +123,7 @@ func (tw *treeWatcher) run(ctx context.Context) {
 			if !ok {
 				return
 			}
-			info, err := os.Lstat(ev.Name)
-			isDir := err == nil && info.IsDir()
-			if isDir && !ev.Has(fsnotify.Create|fsnotify.Remove|fsnotify.Rename) {
-				// A directory's own timestamp or mode changed. Whatever caused
-				// it is reported by the directory's watch, and noting it here
-				// would recheck everything beneath it for nothing.
-				continue
-			}
-			if ev.Has(fsnotify.Create | fsnotify.Remove | fsnotify.Rename) {
-				// A directory can arrive with contents already in it (moved in,
-				// or created faster than we react), and only its top level
-				// produces an event, so this covers everything beneath it. The
-				// walk adds each watch before listing that directory, so a child
-				// is either listed or produces its own event. For a plain file
-				// there is nothing to watch.
-				tw.rewatch(ev.Name)
-			}
-			tw.note(ev.Name)
-			tw.signal(tw.pokes)
+			tw.handle(ev)
 		case err, ok := <-tw.w.Errors:
 			if !ok {
 				return
@@ -149,6 +131,37 @@ func (tw *treeWatcher) run(ctx context.Context) {
 			tw.recoverFrom(err)
 		}
 	}
+}
+
+// handle turns one raw event into the paths to recheck and a poke.
+func (tw *treeWatcher) handle(ev fsnotify.Event) {
+	if ev.Name == "" {
+		// The kqueue backend can deliver an event for a watch it has
+		// already forgotten, with no path. Something changed and we
+		// cannot say where, so only a full pass covers it.
+		tw.noteWhole()
+		tw.signal(tw.pokes)
+		return
+	}
+	info, err := os.Lstat(ev.Name)
+	isDir := err == nil && info.IsDir()
+	if isDir && !ev.Has(fsnotify.Create|fsnotify.Remove|fsnotify.Rename) {
+		// A directory's own timestamp or mode changed. Whatever caused
+		// it is reported by the directory's watch, and noting it here
+		// would recheck everything beneath it for nothing.
+		return
+	}
+	if ev.Has(fsnotify.Create | fsnotify.Remove | fsnotify.Rename) {
+		// A directory can arrive with contents already in it (moved in,
+		// or created faster than we react), and only its top level
+		// produces an event, so this covers everything beneath it. The
+		// walk adds each watch before listing that directory, so a child
+		// is either listed or produces its own event. For a plain file
+		// there is nothing to watch.
+		tw.rewatch(ev.Name)
+	}
+	tw.note(ev.Name)
+	tw.signal(tw.pokes)
 }
 
 // recoverFrom handles a hole in the event stream: events were dropped, so we may
