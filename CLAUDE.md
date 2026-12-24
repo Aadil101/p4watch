@@ -26,6 +26,10 @@ go test ./...
 go vet ./...
 ```
 
+The tests that matter most run against a real Perforce server, and skip silently
+when `p4` and `p4d` are not both on `PATH`. A pass without them proves little:
+check with `go test -v ./internal/... | grep SKIP`.
+
 `p4watchd.exe` at the root is a local build artifact, not something to edit.
 
 ## Conventions
