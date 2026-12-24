@@ -99,14 +99,14 @@ func (tw *treeWatcher) run(ctx context.Context) {
 			if !ok {
 				return
 			}
-			// A newly created directory needs its own watch or its contents are
-			// invisible to the event stream. Any child that lands before the
-			// watch is added is still caught by the full re-anchor this poke
-			// triggers, so the race is a latency concern, not a correctness one.
+			// A directory can arrive with contents already in it (moved in, or
+			// created faster than we react), and only its top level produces an
+			// event, so watch everything beneath it. The walk adds each watch
+			// before listing that directory, so a child is either listed or
+			// produces its own event. If the path is a plain file, the walk
+			// adds nothing.
 			if ev.Has(fsnotify.Create) {
-				if fi, err := os.Stat(ev.Name); err == nil && fi.IsDir() {
-					tw.addDir(ev.Name)
-				}
+				_ = tw.addTree(ev.Name)
 			}
 			tw.signal(tw.pokes)
 		case err, ok := <-tw.w.Errors:
