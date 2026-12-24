@@ -303,7 +303,7 @@ func longPath(path string) (string, error) {
 // itself carries on.
 func (tw *treeWatcher) recoverFrom(err error) {
 	tw.dropped.Add(1)
-	tw.noteWhole()
+	tw.noteLost()
 	log.Printf("dropped events, forcing re-anchor: %v", err)
 	tw.signal(tw.force)
 }
@@ -315,6 +315,7 @@ func (tw *treeWatcher) fail(err error) {
 	tw.mu.Lock()
 	tw.blind = true
 	tw.mu.Unlock()
+	tw.noteLost()
 	log.Printf("stopped watching %s (%v); from now on only the backstop refreshes the answer", tw.root, err)
 	tw.signal(tw.force)
 }

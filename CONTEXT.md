@@ -51,8 +51,9 @@ meaning. Use these terms in code, comments, commits, and issues.
   *unknown*, and a caller MUST render it differently from clean. A cheap wrong
   "all clear" is the failure this tool exists to prevent, so never describe an
   unknown answer as clean, empty, or zero.
-- **stale**: the latest pass or recheck failed, so the answer is the last good one
-  and may be missing changes. Cleared by the next success. Distinct from unknown,
+- **stale**: the answer is the last good one and may be missing changes, because the
+  latest pass or recheck failed, events were dropped, or a known change has waited
+  too long to be checked. Cleared once a pass or recheck has caught up. Distinct from unknown,
   and a stale "clean" must not be shown as clean.
 - **debounce**: how long the watcher waits for edits to settle before
   re-anchoring.

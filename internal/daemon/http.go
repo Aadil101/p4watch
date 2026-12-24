@@ -19,6 +19,7 @@ func (s *Server) Register(mux *http.ServeMux) {
 // on every render; it never serializes the file list. The JSON shape here is a
 // contract callers depend on, so it is tested directly.
 func (s *Server) handleSummary(w http.ResponseWriter, r *http.Request) {
+	overdue := s.overdue()
 	res, ok, lastErr, age := s.snapshot()
 	body := map[string]any{
 		"known":   ok, // false => never reconciled; render as unknown, not clean
@@ -28,7 +29,7 @@ func (s *Server) handleSummary(w http.ResponseWriter, r *http.Request) {
 		"walked":  res.Walked,
 		"hashed":  res.Hashed,
 		"took_ms": res.Took.Milliseconds(),
-		"stale":   lastErr != nil, // last poll errored; cached answer is aging
+		"stale":   overdue || lastErr != nil, // may be missing changes; see overdue and fail
 	}
 	if ok {
 		// How long ago every file was checked, not just the ones events named.
@@ -43,6 +44,7 @@ func (s *Server) handleSummary(w http.ResponseWriter, r *http.Request) {
 // handleStatus is the full dirty list. O(changes) in bytes, so it is NOT the
 // prompt's endpoint; it is for a human or a review UI that wants the paths.
 func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
+	overdue := s.overdue()
 	res, ok, lastErr, age := s.snapshot()
 	changes := make([]map[string]string, 0, len(res.Changes))
 	for _, ch := range res.Changes {
@@ -53,6 +55,7 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 		"count":   len(changes),
 		"age_ms":  age.Milliseconds(),
 		"changes": changes,
+		"stale":   overdue || lastErr != nil,
 	}
 	if lastErr != nil {
 		body["error"] = lastErr.Error()

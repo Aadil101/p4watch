@@ -11,8 +11,8 @@ Perforce only knows about a change if you announced it with `p4 edit`. A file ch
 | | time to ask, 100k files | sees changes made without `p4 edit`? |
 |---|---|---|
 | `p4 opened` | ~16 ms | no |
-| `p4 reconcile` | ~12 s | yes |
-| **p4watch** | **~0.7 ms** | **yes** |
+| `p4 reconcile` | ~13 s | yes |
+| **p4watch** | **~0.5 ms** | **yes** |
 
 That is cheap enough to ask continuously: from a shell prompt, an editor, or an agent after every step.
 
@@ -30,7 +30,7 @@ Both paths compare files on disk with the size and digest Perforce holds for the
 - **Staying fresh is cheap** because an edit rechecks only the paths it touched. A full pass is not cheap: it reads nearly every file.
 - **Events say where to look, never what happened.** Each recheck decides again from the disk and the server, so repeated or out-of-order events do no harm.
 - **The full pass is the correctness guarantee.** Events can be missed, so it runs on a timer regardless, and immediately if the system reports that events were dropped.
-- **It never guesses "clean".** Before the first pass succeeds, the answer is *unknown* (`known: false`). If a later check fails, the last answer is kept but marked *stale* (`stale: true`).
+- **It never guesses "clean".** Before the first pass succeeds, the answer is *unknown* (`known: false`). If a later check fails, or a change has waited more than about 3 seconds to be checked, the last answer is kept but marked *stale* (`stale: true`).
 
 ## Running it
 
@@ -60,28 +60,31 @@ p4:*3 PS C:\path\to\workspace>
 |---|---|
 | `p4:ok` | nothing differs from what you synced |
 | `p4:*3` | 3 files differ |
-| `p4:*3?` | 3 files differed, but the daemon's latest check failed |
-| `p4:?` | unknown: the daemon is down, still starting, or failing |
+| `p4:*3?` | 3 files differed, but newer changes are not checked yet, or the latest check failed |
+| `p4:?` | unknown: the daemon is down, still starting, failing, or catching up |
 
 It appears only inside the workspace, and gives up after 100 ms so that it never holds up the shell.
 
 ## Results
 
-Measured on Windows with a 100,005-file workspace, the Perforce server on the same PC (i5-12600K), and a warm cache:
+Measured on Windows with 100,000 files, mostly text, the Perforce server on the same PC (i5-12600K), and the files already in memory:
 
 | | time |
 |---|---|
-| `p4 reconcile -n` | 12 to 14.5 s |
-| asking the daemon (`/summary`, measured on an earlier version) | ~0.7 ms |
-| edit to updated answer | ~0.55 s, of which 0.5 s waits for edits to settle |
-| full pass | 5.9 s, plus the depot query |
+| `p4 reconcile -n` | ~13.4 s |
+| full pass | ~7.4 s |
+| both, right after a full sync | ~24 s and ~16 s |
+| recheck after editing one file | 30 to 40 ms, plus 0.5 s for edits to settle |
+| asking the daemon (`/summary`) | ~0.5 ms |
 | added to a PowerShell prompt | 12 to 16 ms (median), mostly process startup |
 
-With the periodic full pass effectively off, the answer matched `p4 reconcile -n` path for path after edits made without `p4 edit`, after undoing them, and after re-syncing 300 files. That workspace held only binary files. Text, UTF-8, UTF-16, and symlinks are checked against `p4 reconcile` by automated tests, under every `LineEnd` setting. Other tests make random edits, moves, and syncs, then require a recheck and a full pass to agree exactly.
+Both tools are slower right after a sync, most likely because antivirus scans each new file when it is first opened.
+
+With the periodic full pass effectively off, the answer matched `p4 reconcile -n` path for path when freshly synced, after 300 files were touched without `p4 edit`, and after they were restored. Automated tests also compare the two on text, UTF-8, UTF-16, and symlinks, under every `LineEnd` setting. Other tests make random edits, moves, and syncs, then require a recheck and a full pass to agree exactly.
 
 ## Known gaps
 
-p4watch is read-only and covers one workspace. It is built for Windows. It also runs on Linux and macOS, but hasn't been tried on large workspaces there.
+p4watch is read-only and covers one workspace. It is built for Windows. It also runs on Linux, but hasn't been tried on large workspaces there. On macOS it only suits small ones: the file watcher keeps every file open, and at around 60,000 files the daemon ran out and stopped answering.
 
 **The answer can differ from `p4 reconcile`:**
 
@@ -93,7 +96,7 @@ p4watch is read-only and covers one workspace. It is built for Windows. It also 
 
 - A command that changes only the server's records (such as `p4 sync -k`) produces no file event, so it can take until the next full pass to show.
 - macOS can miss file events under heavy activity, also until the next full pass.
-- Past 1000 changed paths at once, the daemon runs full passes instead of rechecks, so a very large sync triggers several in a row.
+- Past 1000 changed paths at once, the daemon runs full passes instead of rechecks, so a very large sync triggers several in a row. The answer is marked stale meanwhile.
 
 **On Windows,** folders above the workspace can't be renamed while the daemon runs. Folders inside it can.
 

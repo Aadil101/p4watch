@@ -7,9 +7,11 @@
 // The design rule that makes this honest: the daemon never reports a confident
 // "clean" that its latest check did not back up. Until a first pass succeeds,
 // the answer is "unknown". If a later pass or recheck fails, the last good
-// answer is kept but marked "stale" until one succeeds. A caller (like a shell
-// prompt) must render both differently from clean. A cheap wrong "all clear" is
-// the one failure this tool exists to avoid.
+// answer is kept but marked "stale" until one succeeds. It is also marked stale
+// while a change the daemon knows about has waited too long to be checked, as
+// happens during a slow full pass. A caller (like a shell prompt) must render
+// both differently from clean. A cheap wrong "all clear" is the one failure this
+// tool exists to avoid.
 //
 // Freshness comes from two sources. Filesystem events (see treeWatcher) say
 // which paths to recheck, so the answer tracks edits within a debounce window at
@@ -50,6 +52,11 @@ const maxRecheck = 1000
 // the recheck ends, so a server that hangs must not hold it there for long.
 const recheckTimeout = 30 * time.Second
 
+// staleAfter is how much longer than MaxWait a known change may wait before the
+// answer is marked stale. An ordinary recheck is done well within it, so everyday
+// edits do not make the mark flicker.
+const staleAfter = time.Second
+
 // Config tunes the re-anchor loop. Zero fields take the package defaults.
 type Config struct {
 	Backstop time.Duration // periodic re-anchor; the missed-event safety net
@@ -89,9 +96,10 @@ type Server struct {
 
 	mu       sync.RWMutex
 	result   reconcile.Result
-	ok       bool      // has any reconcile pass ever succeeded?
-	lastErr  error     // error from the most recent pass, if it failed
-	anchored time.Time // when the cached result was produced
+	ok       bool        // has any reconcile pass ever succeeded?
+	lastErr  error       // error from the most recent pass, if it failed
+	anchored time.Time   // when the cached result was produced
+	watch    *watchState // what the watcher has seen; nil if there is no watcher
 }
 
 // New builds a Server that reconciles c, using cfg (with defaults applied).
@@ -132,6 +140,16 @@ func (s *Server) snapshot() (r reconcile.Result, ok bool, lastErr error, age tim
 	return s.result, s.ok, s.lastErr, age
 }
 
+// overdue reports whether the answer has been missing a known change for too
+// long. Ask before taking a snapshot: the other way around, a pass that ends in
+// between would make the older answer look current.
+func (s *Server) overdue() bool {
+	s.mu.RLock()
+	ws := s.watch
+	s.mu.RUnlock()
+	return ws != nil && ws.overdue(s.maxWait+staleAfter)
+}
+
 // Run keeps the cached answer fresh until ctx is cancelled. It starts a file
 // watcher and drives re-anchoring from its signals; if the watcher cannot start,
 // it degrades to backstop-only polling rather than failing, since a slower-to-
@@ -144,6 +162,9 @@ func (s *Server) Run(ctx context.Context) {
 		return
 	}
 	defer tw.Close()
+	s.mu.Lock()
+	s.watch = &tw.watchState
+	s.mu.Unlock()
 	go tw.run(ctx)
 
 	// Files to look at again. Each waits in fresh until the next confirm pass and
@@ -154,6 +175,7 @@ func (s *Server) Run(ctx context.Context) {
 		full: func() { s.anchor(ctx) },
 		events: func() bool {
 			paths, whole := tw.take()
+			defer tw.settled()
 			for _, p := range s.refresh(ctx, paths, whole) {
 				fresh[p] = struct{}{}
 			}

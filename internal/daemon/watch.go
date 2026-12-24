@@ -4,6 +4,7 @@ import (
 	"path/filepath"
 	"sync"
 	"sync/atomic"
+	"time"
 )
 
 // watchState is the half of a treeWatcher that is the same on every platform.
@@ -27,8 +28,26 @@ type watchState struct {
 	pending map[string]struct{} // paths mentioned since the last take
 	whole   bool                // paths alone are not enough: check everything
 	blind   bool                // some changes will never be mentioned, so whole stays set
+	waiting backlog             // changes since the last take
+	taken   backlog             // changes that the pass now running will settle
 
 	dropped atomic.Int64
+}
+
+// backlog describes changes that the cached answer does not have yet.
+type backlog struct {
+	since time.Time // when the first one was noted; zero if there are none
+	lost  bool      // events were dropped, so there is no telling what is missing
+}
+
+func (b *backlog) add() {
+	if b.since.IsZero() {
+		b.since = time.Now()
+	}
+}
+
+func (b backlog) overdue(grace time.Duration) bool {
+	return b.lost || (!b.since.IsZero() && time.Since(b.since) > grace)
 }
 
 func newWatchState(root string) watchState {
@@ -47,6 +66,7 @@ func newWatchState(root string) watchState {
 func (ws *watchState) note(path string) {
 	ws.mu.Lock()
 	defer ws.mu.Unlock()
+	ws.waiting.add()
 	if ws.whole {
 		return
 	}
@@ -59,12 +79,22 @@ func (ws *watchState) note(path string) {
 func (ws *watchState) noteWhole() {
 	ws.mu.Lock()
 	ws.whole = true
+	ws.waiting.add()
+	ws.mu.Unlock()
+}
+
+// noteLost records that events were dropped, or that no more will come.
+func (ws *watchState) noteLost() {
+	ws.mu.Lock()
+	ws.whole = true
+	ws.waiting.lost = true
 	ws.mu.Unlock()
 }
 
 // take returns the paths mentioned since the last call and forgets them. whole
 // means the paths do not cover everything that may have changed. Call it before
-// reading any state, so a change made during the pass is kept for the next one.
+// reading any state, so a change made during the pass is kept for the next one,
+// and call settled once the pass is over.
 func (ws *watchState) take() (paths []string, whole bool) {
 	ws.mu.Lock()
 	defer ws.mu.Unlock()
@@ -74,7 +104,24 @@ func (ws *watchState) take() (paths []string, whole bool) {
 	}
 	whole = ws.whole || ws.blind
 	ws.pending, ws.whole = make(map[string]struct{}), false
+	ws.taken, ws.waiting = ws.waiting, backlog{}
 	return paths, whole
+}
+
+// settled says that the pass for the last take is over. Either its result is in
+// the answer now, or the answer has been marked as failed.
+func (ws *watchState) settled() {
+	ws.mu.Lock()
+	ws.taken = backlog{}
+	ws.mu.Unlock()
+}
+
+// overdue reports whether the answer has been missing a known change for longer
+// than grace, or events were lost and no pass has made up for it yet.
+func (ws *watchState) overdue(grace time.Duration) bool {
+	ws.mu.Lock()
+	defer ws.mu.Unlock()
+	return ws.waiting.overdue(grace) || ws.taken.overdue(grace)
 }
 
 // signal does a non-blocking send: if a signal is already pending, this one

@@ -180,7 +180,7 @@ func (tw *treeWatcher) recoverFrom(err error) {
 	tw.watched = watched
 	tw.mu.Unlock()
 	_ = tw.addTree(tw.root)
-	tw.noteWhole()
+	tw.noteLost()
 	log.Printf("fsnotify dropped events, forcing re-anchor: %v", err)
 	tw.signal(tw.force)
 }

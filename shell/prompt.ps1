@@ -10,8 +10,9 @@
 
   p4:ok   nothing differs from what you synced
   p4:*3   3 files differ
-  p4:*3?  3 files differed, but the daemon's latest pass failed
-  p4:?    unknown: the daemon is down, still starting, or failing
+  p4:*3?  3 files differed, but newer changes are not checked yet, or the
+          daemon's latest check failed
+  p4:?    unknown: the daemon is down, still starting, failing, or catching up
 #>
 param(
   [Parameter(Mandatory)] [string] $Root,
