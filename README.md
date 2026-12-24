@@ -55,12 +55,15 @@ The comparison is cheap because the server reports a size and content digest for
 
 ## Status
 
+Built for Windows, and benchmarked there on a 100k-file workspace. It also runs on Linux and macOS, but hasn't been tried on large workspaces there, and macOS can miss file changes under heavy activity until the next full pass.
+
 Working today:
 
 - Event-driven daemon (`cmd/p4watchd`) with `/summary`, `/status`, `/healthz`.
 - Filesystem watch triggers a debounced recheck of just the changed paths; a periodic full pass bounds staleness if an event is missed, and a dropped-events signal forces a full pass immediately.
 - Depot comparison via `p4 fstat -Ol`, size-first with hash-on-match.
 - Honest failure states (`known` / `stale`) instead of false "clean".
+- A shell prompt client (`cmd/p4status`) and a PowerShell prompt that uses it.
 
 Verified on Windows against a 100,005-file workspace with the Perforce server on the same PC (i5-12600K, warm cache). With the backstop effectively off, the dirty set matched `p4 reconcile -n` path-for-path after edits made without `p4 edit`, after restoring them, and after re-syncing 300 files:
 
@@ -92,6 +95,26 @@ curl -s localhost:7778/summary
 
 `-backstop` is the periodic safety-net interval for a full pass, and `-debounce` is how long the watcher waits for edits to settle before rechecking them. Between these, filesystem events drive normal refreshes and the backstop only has to cover changes the event stream misses.
 
+### In your prompt
+
+`p4status` prints the cached answer in a few characters, and gives up after 100 ms so that it never holds up the shell. `shell/prompt.ps1` puts it in front of your PowerShell prompt, inside the workspace only:
+
+```
+go build -o p4status.exe ./cmd/p4status
+. .\shell\prompt.ps1 -Root C:\path\to\workspace -Exe C:\path\to\p4status.exe
+
+p4:*3 PS C:\path\to\workspace>
+```
+
+| shown | meaning |
+|---|---|
+| `p4:ok` | nothing differs from what you synced |
+| `p4:*3` | 3 files differ |
+| `p4:*3?` | 3 files differed, but the daemon's latest pass failed |
+| `p4:?` | unknown: the daemon is down, still starting, or failing |
+
+### Tests
+
 The recheck is tested against the full pass: random edits, deletes, directory moves, syncs, and other people's submits, after which both must give exactly the same answer.
 
 ## Known gaps (v1 scope)
@@ -99,9 +122,9 @@ The recheck is tested against the full pass: random edits, deletes, directory mo
 - **Changes only the server can see.** A Perforce command can change what the workspace has synced without touching a file (`p4 sync -k`, for example). No event reports that, so it can take until the next recheck or backstop to show.
 - **Directories above the workspace cannot be renamed while the daemon runs (Windows).** The watch holds the workspace root open, and Windows refuses to rename a directory while anything beneath it is open. Everything inside the workspace can be renamed freely.
 - **Very large syncs cause back-to-back full passes.** Past 1000 changed paths the daemon stops rechecking individually. Syncing 100k files (about 3 minutes) caused 17 to 19 of them, and the answer settled 6 to 8 seconds after the sync ended.
-- **macOS is for development only.** fsnotify's kqueue backend holds a file descriptor per file and silently misses some changes under heavy churn, so there the backstop does more of the work.
+- **macOS can miss changes.** fsnotify's kqueue backend holds a file descriptor per file and silently misses some changes under heavy churn, so there the backstop does more of the work.
 - **Files already opened in Perforce are included.** A file you opened with `p4 edit` and then changed is reported as dirty, because it does differ from the depot. `p4 reconcile -n` leaves it out, because Perforce already knows about it.
 - **Text line-ending normalization.** Perforce stores the digest of the server-normalized form of text files, so a text file with foreign line endings can hash differently here even when Perforce would call it unchanged. Size-based detection is unaffected.
 - **Tagged (`-ztag`) output parsing**, not the marshalled `-G` format (a more robust parser is a planned future work).
 - **`.p4ignore`, view maps, and filetype special cases** are not yet applied.
-- **Scope:** Windows, single workspace, **read-only** (status only; no `edit`, `revert`, or `submit`). A wrong read-only tool is annoying; a wrong write tool destroys uncommitted work.
+- **Scope:** single workspace, **read-only** (status only; no `edit`, `revert`, or `submit`). A wrong read-only tool is annoying; a wrong write tool destroys uncommitted work.

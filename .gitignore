@@ -1,6 +1,7 @@
 # Built binaries
 *.exe
 /p4watchd
+/p4status
 /p4watch
 
 # Go
