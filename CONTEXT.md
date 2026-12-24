@@ -41,9 +41,12 @@ meaning. Use these terms in code, comments, commits, and issues.
 
 - **dirty set**: the files that differ from depot state. The daemon's output.
 - **settled**: a file whose clean or dirty verdict has been decided. A size that
-  differs from depot state settles it as dirty without opening it; a size that
-  matches means it must be hashed. In a mostly clean workspace a re-anchor hashes
+  rules out a match settles it as dirty without opening it; otherwise it must be
+  hashed, in its stored form. In a mostly clean workspace a re-anchor hashes
   nearly every file.
+- **stored form**: a file's content as the server keeps it, with LF line endings
+  and text in UTF-8. Depot state describes this form. Syncing converts it to suit
+  the workspace, so what is on disk is converted back before comparing.
 - **known**: whether a reconcile pass has ever succeeded. `known: false` means
   *unknown*, and a caller MUST render it differently from clean. A cheap wrong
   "all clear" is the failure this tool exists to prevent, so never describe an

@@ -96,9 +96,15 @@ func (s *Server) Run(t *testing.T, client, stdin string, args ...string) string 
 // Workspace creates a client whose root is a fresh directory.
 func (s *Server) Workspace(t *testing.T, name string) *p4.Client {
 	t.Helper()
+	return s.WorkspaceWithLineEnd(t, name, "local")
+}
+
+// WorkspaceWithLineEnd is Workspace with a chosen LineEnd setting.
+func (s *Server) WorkspaceWithLineEnd(t *testing.T, name, lineEnd string) *p4.Client {
+	t.Helper()
 	root := filepath.Join(s.dir, name)
 	require.NoError(t, os.Mkdir(root, 0o755))
-	spec := fmt.Sprintf("Client: %s\nOwner: tester\nRoot: %s\nView:\n\t//depot/... //%s/...\n", name, root, name)
+	spec := fmt.Sprintf("Client: %s\nOwner: tester\nRoot: %s\nLineEnd: %s\nView:\n\t//depot/... //%s/...\n", name, root, lineEnd, name)
 	s.Run(t, "", spec, "client", "-i")
 	return &p4.Client{Port: s.port, User: "tester", Client: name, Root: root}
 }

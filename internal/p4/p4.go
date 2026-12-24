@@ -32,6 +32,7 @@ type DepotFile struct {
 	Path   string // local path as Perforce spells it; servers can be case-sensitive
 	Size   int64
 	Digest string // uppercase MD5 hex, as Perforce reports it
+	Type   FileType
 }
 
 func (c *Client) bin() string {
@@ -77,7 +78,7 @@ func (c *Client) DepotState(ctx context.Context) (map[string]DepotFile, error) {
 }
 
 // fstatArgs asks for exactly the fields parseFstat reads.
-var fstatArgs = []string{"-ztag", "fstat", "-Ol", "-T", "clientFile fileSize digest headAction"}
+var fstatArgs = []string{"-ztag", "fstat", "-Ol", "-T", "clientFile fileSize digest headAction headType"}
 
 // DepotStateUnder is DepotState restricted to the given local paths and
 // anything beneath them. A path the workspace has not synced is simply absent
@@ -134,17 +135,18 @@ func parseFstat(r io.Reader) (map[string]DepotFile, error) {
 		size       int64
 		digest     string
 		action     string
+		typ        FileType
 		haveSize   bool
 	}
 	flush := func() {
 		// Skip anything the server can't give us a concrete size+digest for:
-		// deletes (headAction delete), symlinks, and other non-comparable types.
+		// deletes (headAction delete) and non-comparable types.
 		// A record we can't compare is not a clean/dirty signal; it's absence.
 		if rec.clientFile != "" && rec.haveSize && rec.digest != "" &&
 			!strings.Contains(rec.action, "delete") {
-			out[normPath(rec.clientFile)] = DepotFile{Path: rec.clientFile, Size: rec.size, Digest: rec.digest}
+			out[normPath(rec.clientFile)] = DepotFile{Path: rec.clientFile, Size: rec.size, Digest: rec.digest, Type: rec.typ}
 		}
-		rec.clientFile, rec.size, rec.digest, rec.action, rec.haveSize = "", 0, "", "", false
+		rec.clientFile, rec.size, rec.digest, rec.action, rec.typ, rec.haveSize = "", 0, "", "", Binary, false
 	}
 
 	sc := bufio.NewScanner(r)
@@ -170,6 +172,8 @@ func parseFstat(r io.Reader) (map[string]DepotFile, error) {
 			rec.digest = strings.ToUpper(val)
 		case "headAction":
 			rec.action = val
+		case "headType":
+			rec.typ = parseFileType(val)
 		}
 	}
 	flush() // last record may not be followed by a blank line

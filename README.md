@@ -24,7 +24,7 @@ That is cheap enough to ask continuously: from a shell prompt, an editor, or an 
   every 2 min ───▶ full pass over everything ───┘
 ```
 
-Both paths compare files on disk with the size and digest Perforce holds for the revision you synced. A different size means the file changed. The same size means it has to be read and hashed.
+Both paths compare files on disk with the size and digest Perforce holds for the revision you synced. A file whose size rules out a match has changed. Any other file has to be read and hashed. Text files are first converted back to the form Perforce stores, because syncing on Windows turns LF line endings into CRLF.
 
 - **Asking is cheap** because the answer is already cached.
 - **Staying fresh is cheap** because an edit rechecks only the paths it touched. A full pass is not cheap: it reads nearly every file.
@@ -77,7 +77,7 @@ Measured on Windows with a 100,005-file workspace, the Perforce server on the sa
 | full pass | 5.9 s, plus the depot query |
 | added to a PowerShell prompt | 12 to 16 ms (median), mostly process startup |
 
-With the periodic full pass effectively off, the answer matched `p4 reconcile -n` path for path after edits made without `p4 edit`, after undoing them, and after re-syncing 300 files. Automated tests also make random edits, moves, and syncs, then require a recheck and a full pass to agree exactly.
+With the periodic full pass effectively off, the answer matched `p4 reconcile -n` path for path after edits made without `p4 edit`, after undoing them, and after re-syncing 300 files. That workspace held only binary files. Text, UTF-8, UTF-16, and symlinks are checked against `p4 reconcile` by automated tests, under every `LineEnd` setting. Other tests make random edits, moves, and syncs, then require a recheck and a full pass to agree exactly.
 
 ## Known gaps
 
@@ -86,8 +86,8 @@ p4watch is read-only and covers one workspace. It is built for Windows. It also 
 **The answer can differ from `p4 reconcile`:**
 
 - Files opened with `p4 edit` and then changed count as different here. `p4 reconcile -n` leaves them out.
-- A text file with foreign line endings can look changed when Perforce would call it unchanged.
-- `.p4ignore`, view maps, and special file types are not applied yet.
+- `.p4ignore` and view maps are not applied yet, so ignored files and files outside the view count as added.
+- Two rarer file types can look changed when they are not: `unicode` in a character set other than UTF-8, and `apple`.
 
 **The answer can lag:**
 

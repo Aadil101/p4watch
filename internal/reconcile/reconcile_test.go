@@ -2,6 +2,8 @@ package reconcile
 
 import (
 	"context"
+	"crypto/md5"
+	"fmt"
 	"os"
 	"path/filepath"
 	"sort"
@@ -26,11 +28,9 @@ func writeFile(t *testing.T, path, content string) int64 {
 // tweak size/digest to simulate a file that has drifted from the depot.
 func depotOf(t *testing.T, path string) p4.DepotFile {
 	t.Helper()
-	info, err := os.Stat(path)
+	content, err := os.ReadFile(path)
 	require.NoError(t, err)
-	sum, err := hashFile(path)
-	require.NoError(t, err)
-	return p4.DepotFile{Size: info.Size(), Digest: sum}
+	return p4.DepotFile{Size: int64(len(content)), Digest: fmt.Sprintf("%X", md5.Sum(content))}
 }
 
 func key(path string) string { return strings.ToLower(path) }
@@ -89,7 +89,7 @@ func TestDiff(t *testing.T) {
 		key(filepath.Join(root, "gone.txt")): {Path: filepath.Join(root, "gone.txt"), Size: 5, Digest: strings.Repeat("C", 32)},
 	}
 
-	res, err := diff(context.Background(), []string{root}, depot)
+	res, err := diff(context.Background(), []string{root}, depot, p4.LF)
 	require.NoError(t, err)
 
 	want := map[string]string{
@@ -118,7 +118,7 @@ func TestDiffSorted(t *testing.T) {
 		writeFile(t, filepath.Join(root, name), "x")
 	}
 	// Empty depot: every file is Added, so we can assert purely on ordering.
-	res, err := diff(context.Background(), []string{root}, map[string]p4.DepotFile{})
+	res, err := diff(context.Background(), []string{root}, map[string]p4.DepotFile{}, p4.LF)
 	require.NoError(t, err)
 
 	paths := make([]string, len(res.Changes))
@@ -135,7 +135,7 @@ func TestDiffCleanWorkspace(t *testing.T) {
 	writeFile(t, p, "matches the server")
 	depot := map[string]p4.DepotFile{key(p): depotOf(t, p)}
 
-	res, err := diff(context.Background(), []string{root}, depot)
+	res, err := diff(context.Background(), []string{root}, depot, p4.LF)
 	require.NoError(t, err)
 	assert.Zero(t, res.Count(), "clean workspace should report no changes: %v", res.Changes)
 }
