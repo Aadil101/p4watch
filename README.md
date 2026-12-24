@@ -12,9 +12,10 @@ Perforce only knows about a change if you announced it with `p4 edit`. A file ch
 |---|---|---|
 | `p4 opened` | ~16 ms | no |
 | `p4 reconcile` | ~13 s | yes |
+| [p4-fast-reconcile](https://github.com/Brickadia/p4-fast-reconcile) | ~1.4 s | yes |
 | **p4watch** | **~0.5 ms** | **yes** |
 
-That is cheap enough to ask continuously: from a shell prompt, an editor, or an agent after every step.
+That is cheap enough to ask continuously: from a shell prompt, an editor, or an agent after every step. p4-fast-reconcile is a big improvement if you reconcile a few times a day, but it still looks at every file each time, so it is too slow for a prompt that appears after every command.
 
 ## How it works
 
@@ -80,6 +81,16 @@ Measured on Windows with 100,000 files, mostly text, the Perforce server on the 
 
 Both tools are slower right after a sync, most likely because antivirus scans each new file when it is first opened.
 
+p4-fast-reconcile was measured separately on the same PC, with 100,000 binary files and its cache already filled.
+
+**With a distant server,** asking takes the same time, because it never contacts the server. Rechecks do slow down. This was simulated on a Mac with 20,000 text files and added network delay:
+
+| added round trip | asking | recheck after one edit | full pass | `p4 reconcile -n` |
+|---|---|---|---|---|
+| none | ~0.1 ms | ~45 ms | ~0.5 s | ~0.5 s |
+| 50 ms | ~0.1 ms | ~200 ms | ~0.8 s | ~1.2 s |
+| 100 ms | ~0.1 ms | ~350 ms | ~1.2 s | ~2.4 s |
+
 With the periodic full pass effectively off, the answer matched `p4 reconcile -n` path for path when freshly synced, after 300 files were touched without `p4 edit`, and after they were restored. Automated tests also compare the two on text, UTF-8, UTF-16, and symlinks under every `LineEnd` setting, and on ignored files. Other tests make random edits, moves, and syncs, then require a recheck and a full pass to agree exactly.
 
 ## Known gaps
@@ -97,6 +108,8 @@ p4watch is read-only and covers one workspace. It is built for Windows. It also 
 - Editing an ignore file applies at once if its name contains `p4ignore`. Under any other name, it applies at the next full pass.
 - macOS can miss file events under heavy activity, also until the next full pass.
 - Past 1000 changed paths at once, the daemon runs full passes instead of rechecks, so a very large sync triggers several in a row. So can a large build, even if all its output is ignored. The answer is marked stale meanwhile.
+
+**Load on a shared server is untested.** Each daemon asks the server about every synced file every 2 minutes, which takes about 0.8 s for 100,000 files. With many users, raise `-backstop`. The cost is that a missed change can go unnoticed for longer.
 
 **On Windows,** folders above the workspace can't be renamed while the daemon runs. Folders inside it can.
 

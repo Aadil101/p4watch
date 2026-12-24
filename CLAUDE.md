@@ -59,10 +59,11 @@ check with `go test -v ./internal/... | grep SKIP`.
 ## Positioning
 
 - **v1 is a correctness project, not a speed project.** The claim that matters is
-  being the first thing that is *both* correct and cheap to ask: the empty
-  quadrant in the README's table. Lead with that, not with a speedup multiplier
-  over `p4 reconcile`; the multiplier is a consequence, and quoting it invites an
-  argument about benchmark conditions rather than about the idea.
+  being *both* correct and cheap to ask: the empty quadrant in the README's
+  table. Lead with that, not with a speedup multiplier over `p4 reconcile`; the
+  multiplier is a consequence, and quoting it invites an argument about benchmark
+  conditions rather than about the idea. Don't claim to be the first, which can't
+  be proven.
 - **Numbers here and in the README must agree**, and the README wins by default.
   Prefer the conservative figure unless a reproducible benchmark in the repo
   backs the sharper one.
