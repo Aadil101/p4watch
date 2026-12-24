@@ -54,7 +54,14 @@ type treeWatcher struct {
 	ready windows.Handle // event: the outstanding read has completed
 	stop  windows.Handle // event: Close was called
 	reads [2]*dirRead    // one is filled by the kernel while the other is handled
-	pin   runtime.Pinner
+
+	// stop and ready, in the order wait asks about them. They are kept here
+	// because the x/sys wrapper passes the list on as a plain integer, which is
+	// only safe for memory that cannot move, and a list local to wait would be
+	// on the stack.
+	waitFor [2]windows.Handle
+
+	pin runtime.Pinner
 
 	closing sync.Once
 	done    chan struct{} // closed once the reader is gone and what it used is released
@@ -100,6 +107,8 @@ func newTreeWatcherSize(root string, size int) (_ *treeWatcher, err error) {
 		return nil, err
 	}
 
+	tw.waitFor = [2]windows.Handle{tw.stop, tw.ready}
+
 	tw.allocate(size)
 	err = tw.start(tw.reads[0])
 	if errors.Is(err, windows.ERROR_INVALID_PARAMETER) && size > networkBuffer {
@@ -136,7 +145,7 @@ func (tw *treeWatcher) start(r *dirRead) error {
 // wrote. However it returns, the kernel is finished with r.
 func (tw *treeWatcher) wait(r *dirRead) (n uint32, err error) {
 	const readDone = windows.WAIT_OBJECT_0 + 1
-	which, err := windows.WaitForMultipleObjects([]windows.Handle{tw.stop, tw.ready}, false, windows.INFINITE)
+	which, err := windows.WaitForMultipleObjects(tw.waitFor[:], false, windows.INFINITE)
 	if which == readDone && err == nil {
 		err = windows.GetOverlappedResult(tw.dir, &r.ov, &n, false)
 		return n, err
