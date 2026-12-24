@@ -42,14 +42,21 @@ The comparison is cheap because the server reports a size and content digest for
 
 **Correctness comes first, speed second.** The daemon caches the result of a full reconcile pass and never reports a confident "clean" unless a pass has actually succeeded: until the first pass completes, or after one fails, its answer is *unknown* (`known: false`), which a caller must render differently from clean. A cheap wrong "all clear" is the exact failure this tool exists to avoid.
 
-**Freshness comes from two sources, and only one of them is load-bearing.** A filesystem watch (fsnotify) triggers a debounced re-anchor, so the answer tracks edits within a fraction of a second instead of waiting for a poll. But the events are only a *trigger*: the re-anchor is a full reconcile, and a periodic *backstop* pass runs regardless. So a change that produced no event, or an event the OS dropped under load, can never keep the answer wrong for longer than the backstop interval (a dropped-events signal from the OS forces an immediate re-anchor on top of that). Events shrink the staleness window; the backstop, not the events, is the correctness guarantee. This is also what lets the daemon do no work at all when the workspace is idle, instead of re-scanning on a fixed timer.
+**Freshness comes from two sources, and only one of them is load-bearing.** A filesystem watch (fsnotify) says which paths to look at again, so the answer tracks an edit within about the debounce interval, at a cost proportional to the edit. A periodic *backstop* runs the full pass regardless, so a change that produced no event can never keep the answer wrong for longer than the backstop interval. Events shrink the staleness window; the backstop, not the events, is the correctness guarantee. An idle workspace costs nothing between backstops.
+
+**An event says where to look, never what happened.** The recheck forgets what it knew about each mentioned path (and everything beneath it) and decides again from the disk and the server:
+
+- Undoing an edit, repeating an event, or getting events out of order all lead to the same answer.
+- The server is asked for the synced revision each time rather than remembering it, because `p4 sync` changes both sides. Against a remembered baseline, every synced file would look like a local edit.
+- A newly dirty file is looked at once more a couple of seconds later. During a sync, a file reaches the disk before the server records that the workspace has it.
+- When paths are not enough, the daemon runs the full pass: after dropped events, past 1000 changed paths, after a failed pass, or if a directory cannot be watched.
 
 ## Status
 
 Working today:
 
 - Event-driven daemon (`cmd/p4watchd`) with `/summary`, `/status`, `/healthz`.
-- Filesystem watch (fsnotify) triggers a debounced re-anchor; a periodic backstop bounds staleness if an event is missed, and a dropped-events signal forces an immediate re-anchor.
+- Filesystem watch (fsnotify) triggers a debounced recheck of just the changed paths; a periodic full pass bounds staleness if an event is missed, and a dropped-events signal forces a full pass immediately.
 - Depot comparison via `p4 fstat -Ol`, size-first with hash-on-match.
 - Honest failure states (`known` / `stale`) instead of false "clean".
 
@@ -72,11 +79,16 @@ curl -s localhost:7778/summary
 # {"known":true,"count":10,"age_ms":4120,"depot":100005,...}
 ```
 
-`-backstop` is the periodic safety-net re-anchor interval, and `-debounce` is how long the watcher waits for edits to settle before re-anchoring. Between these, filesystem events drive normal refreshes and the backstop only has to cover changes the event stream misses.
+`-backstop` is the periodic safety-net interval for a full pass, and `-debounce` is how long the watcher waits for edits to settle before rechecking them. Between these, filesystem events drive normal refreshes and the backstop only has to cover changes the event stream misses.
+
+In a 50k-file workspace on an M-series MacBook with a local server, rechecking one edited file takes ~40 ms, against ~950 ms for a full pass.
+
+The recheck is tested against the full pass: random edits, deletes, directory moves, syncs, and other people's submits, after which both must give exactly the same answer.
 
 ## Known gaps (v1 scope)
 
-- **Re-anchor efficiency.** Events now spare the daemon from re-scanning an idle workspace, but each re-anchor is still a *full* reconcile that re-hashes every same-size file, so a triggered pass is no faster than a one-shot reconcile tool. Hashing only the files an event actually touched (an incremental pass, with the full pass kept as the backstop) is the remaining optimization. The *served* answer is already O(1); this is the cost of the background pass only.
+- **Changes only the server can see.** A Perforce command can change what the workspace has synced without touching a file (`p4 sync -k`, for example). No event reports that, so it can take until the next recheck or backstop to show.
+- **macOS is for development only.** fsnotify's kqueue backend holds a file descriptor per file and silently misses some changes under heavy churn, so there the backstop does more of the work.
 - **Files already opened in Perforce are included.** A file you opened with `p4 edit` and then changed is reported as dirty, because it does differ from the depot. `p4 reconcile -n` leaves it out, because Perforce already knows about it.
 - **Text line-ending normalization.** Perforce stores the digest of the server-normalized form of text files, so a text file with foreign line endings can hash differently here even when Perforce would call it unchanged. Size-based detection is unaffected.
 - **Tagged (`-ztag`) output parsing**, not the marshalled `-G` format (a more robust parser is a planned future work).

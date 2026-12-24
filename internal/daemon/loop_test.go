@@ -14,10 +14,13 @@ import (
 // and an anchor action that just counts calls, so the loop's timing behavior can
 // be exercised with no Perforce server and no filesystem.
 type loopHarness struct {
-	pokes  chan struct{}
-	force  chan struct{}
-	count  atomic.Int64
-	cancel context.CancelFunc
+	pokes chan struct{}
+	force chan struct{}
+	count atomic.Int64
+
+	doubt    atomic.Bool  // makes the next events pass ask for a confirm
+	confirms atomic.Int64 // confirm passes run
+	cancel   context.CancelFunc
 }
 
 func startLoop(t *testing.T, cfg Config) *loopHarness {
@@ -30,7 +33,11 @@ func startLoop(t *testing.T, cfg Config) *loopHarness {
 	ctx, cancel := context.WithCancel(context.Background())
 	h.cancel = cancel
 	t.Cleanup(cancel)
-	go s.loop(ctx, h.pokes, h.force, func() { h.count.Add(1) })
+	go s.loop(ctx, h.pokes, h.force, passes{
+		full:    func() { h.count.Add(1) },
+		events:  func() bool { h.count.Add(1); return h.doubt.Swap(false) },
+		confirm: func() bool { h.confirms.Add(1); return false },
+	})
 	return h
 }
 
@@ -113,4 +120,22 @@ func TestLoopMaxWaitCapsSustainedChurn(t *testing.T) {
 			h.pokes <- struct{}{}
 		}
 	}
+}
+
+// A confirm pass runs once, after the delay, and only when it was asked for.
+func TestLoopConfirmsOnRequest(t *testing.T) {
+	h := startLoop(t, Config{Debounce: time.Millisecond, Confirm: 50 * time.Millisecond, Backstop: time.Hour})
+	h.waitForCount(t, 1, time.Second) // initial
+
+	h.pokes <- struct{}{}
+	h.waitForCount(t, 2, time.Second)
+	time.Sleep(100 * time.Millisecond)
+	assert.Zero(t, h.confirms.Load(), "nothing was in doubt")
+
+	h.doubt.Store(true)
+	h.pokes <- struct{}{}
+	h.waitForCount(t, 3, time.Second)
+	assert.Zero(t, h.confirms.Load(), "must wait out the delay")
+	time.Sleep(150 * time.Millisecond)
+	assert.Equal(t, int64(1), h.confirms.Load())
 }

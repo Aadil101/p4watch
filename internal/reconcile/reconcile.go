@@ -14,11 +14,14 @@ import (
 	"context"
 	"crypto/md5"
 	"encoding/hex"
+	"errors"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/Aadil101/p4watch/internal/p4"
@@ -45,14 +48,17 @@ func (k Kind) String() string {
 	}
 }
 
-// Change is one dirty path. Path is the on-disk path in native form.
+// Change is one dirty path. Path is the on-disk path in native form, with its
+// real spelling: it may be sent back to a case-sensitive server.
 type Change struct {
 	Path string
 	Kind Kind
 }
 
-// Result is a full reconcile pass: the dirty set plus the numbers that let the
-// daemon report honestly about how the answer was produced.
+// Result is the dirty set after a pass, plus the numbers that let the daemon
+// report honestly about how the answer was produced. After a Recheck, Walked,
+// Hashed, and Took describe only the recheck; DepotFiles is still the count from
+// the last full pass.
 type Result struct {
 	Changes    []Change
 	DepotFiles int           // files the server knows about (comparable)
@@ -60,6 +66,7 @@ type Result struct {
 	Hashed     int           // files we had to read to settle (size matched)
 	Took       time.Duration // wall time of the pass
 	At         time.Time     // when the pass completed
+	FullAt     time.Time     // when the last pass over the whole workspace completed
 }
 
 // Count is the O(1) question a shell prompt asks: how many files are dirty.
@@ -67,28 +74,115 @@ func (r Result) Count() int { return len(r.Changes) }
 
 // Run performs one full reconcile: pull depot state, walk the tree, diff.
 //
-// This is deliberately the whole-workspace pass, the same shape as an existing
-// one-shot reconcile tool. The daemon caches its output and re-runs it on a
-// timer; making it incremental via filesystem events is a later step. Building
-// the correct pass first means every intermediate state is a working tool.
+// This is the whole-workspace pass, and the source of truth: it depends on no
+// filesystem event and no earlier result. Recheck is the cheap alternative for
+// when the changed paths are known.
 func Run(ctx context.Context, c *p4.Client) (Result, error) {
 	depot, err := c.DepotState(ctx)
 	if err != nil {
 		return Result{}, err
 	}
-	return diff(ctx, c.Root, depot)
+	res, err := diff(ctx, []string{c.Root}, depot)
+	res.FullAt = res.At
+	return res, err
 }
 
-// diff is the pure reconcile core: given the server's view (depot) and a root to
-// walk, it produces the dirty set. It shells out to nothing, so it is the seam
-// the tests drive directly with a hand-built depot map and a temp tree.
-func diff(ctx context.Context, root string, depot map[string]p4.DepotFile) (Result, error) {
+// Recheck updates prev by re-deciding only the given paths and whatever is
+// beneath them. Nothing about those paths is carried over: disk and depot state
+// are both read again, so it does not matter what kind of change prompted the
+// recheck, how often it is repeated, or whether a path used to be a directory.
+//
+// Depot state is asked for rather than remembered because a sync changes both
+// sides. Comparing newly synced files against a remembered baseline would report
+// every one of them as a local edit.
+//
+// It fails if it cannot tell whether a path exists, for example under a
+// directory it may not read. Run is then the way to get an answer.
+//
+// prev is not modified, so it can keep being served while this runs.
+func Recheck(ctx context.Context, c *p4.Client, prev Result, paths []string) (Result, error) {
+	start := time.Now()
+	for _, p := range paths {
+		_, err := os.Lstat(p)
+		// ENOTDIR: a parent directory has been replaced by a file.
+		if err != nil && !errors.Is(err, fs.ErrNotExist) && !errors.Is(err, syscall.ENOTDIR) {
+			return Result{}, err
+		}
+	}
+	depot, err := c.DepotStateUnder(ctx, paths)
+	if err != nil {
+		return Result{}, err
+	}
+	in := newScope(paths)
+	for key := range depot {
+		if !in.covers(key) {
+			delete(depot, key)
+		}
+	}
+	res, err := diff(ctx, paths, depot)
+	if err != nil {
+		return Result{}, err
+	}
+	for _, ch := range prev.Changes {
+		if !in.covers(strings.ToLower(ch.Path)) {
+			res.Changes = append(res.Changes, ch)
+		}
+	}
+	sortChanges(res.Changes)
+	res.DepotFiles = prev.DepotFiles
+	res.FullAt = prev.FullAt
+	res.Took = time.Since(start)
+	return res, nil
+}
+
+// scope is a set of case-folded paths, each standing for itself and everything
+// beneath it.
+type scope map[string]struct{}
+
+func newScope(paths []string) scope {
+	s := make(scope, len(paths))
+	for _, p := range paths {
+		s[strings.ToLower(p)] = struct{}{}
+	}
+	return s
+}
+
+// covers reports whether key is one of the paths or beneath one. It climbs from
+// key to the root, so the cost is the depth of the path, not the size of s.
+func (s scope) covers(key string) bool {
+	for {
+		if _, ok := s[key]; ok {
+			return true
+		}
+		parent := filepath.Dir(key)
+		if parent == key {
+			return false
+		}
+		key = parent
+	}
+}
+
+// Under returns a test for whether a file is one of paths or beneath one.
+func Under(paths []string) func(path string) bool {
+	in := newScope(paths)
+	return func(path string) bool { return in.covers(strings.ToLower(path)) }
+}
+
+func sortChanges(chs []Change) {
+	sort.Slice(chs, func(i, j int) bool { return chs[i].Path < chs[j].Path })
+}
+
+// diff is the pure reconcile core: given the server's view (depot) and the roots
+// to walk, it produces the dirty set. It shells out to nothing, so it is the
+// seam the tests drive directly with a hand-built depot map and a temp tree.
+// Roots may overlap, be plain files, or not exist.
+func diff(ctx context.Context, roots []string, depot map[string]p4.DepotFile) (Result, error) {
 	start := time.Now()
 
 	res := Result{DepotFiles: len(depot)}
 	seen := make(map[string]struct{}, len(depot))
 
-	walkErr := filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
+	visit := func(path string, d os.DirEntry, err error) error {
 		if err != nil {
 			return nil // unreadable entry: skip it, don't abort the whole pass
 		}
@@ -102,10 +196,12 @@ func diff(ctx context.Context, root string, depot map[string]p4.DepotFile) (Resu
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		res.Walked++
-
 		key := strings.ToLower(path)
+		if _, dup := seen[key]; dup {
+			return nil // overlapping roots
+		}
 		seen[key] = struct{}{}
+		res.Walked++
 
 		want, known := depot[key]
 		if !known {
@@ -136,9 +232,11 @@ func diff(ctx context.Context, root string, depot map[string]p4.DepotFile) (Resu
 			res.Changes = append(res.Changes, Change{Path: path, Kind: Modified})
 		}
 		return nil
-	})
-	if walkErr != nil {
-		return Result{}, walkErr
+	}
+	for _, root := range roots {
+		if err := filepath.WalkDir(root, visit); err != nil {
+			return Result{}, err
+		}
 	}
 
 	// Anything the server has that we never saw on disk is a local delete.
@@ -146,13 +244,10 @@ func diff(ctx context.Context, root string, depot map[string]p4.DepotFile) (Resu
 		if _, ok := seen[key]; ok {
 			continue
 		}
-		_ = want
-		res.Changes = append(res.Changes, Change{Path: key, Kind: Deleted})
+		res.Changes = append(res.Changes, Change{Path: want.Path, Kind: Deleted})
 	}
 
-	sort.Slice(res.Changes, func(i, j int) bool {
-		return res.Changes[i].Path < res.Changes[j].Path
-	})
+	sortChanges(res.Changes)
 	res.Took = time.Since(start)
 	res.At = time.Now()
 	return res, nil

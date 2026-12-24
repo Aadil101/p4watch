@@ -9,7 +9,9 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"io"
 	"os/exec"
+	"path/filepath"
 	"strconv"
 	"strings"
 )
@@ -27,6 +29,7 @@ type Client struct {
 // digest at the revision this workspace last synced. `p4 fstat -Ol` hands us
 // these in bulk, so we never compute depot digests ourselves.
 type DepotFile struct {
+	Path   string // local path as Perforce spells it; servers can be case-sensitive
 	Size   int64
 	Digest string // uppercase MD5 hex, as Perforce reports it
 }
@@ -62,10 +65,7 @@ func (c *Client) DepotState(ctx context.Context) (map[string]DepotFile, error) {
 	//         and a local change that happens to match head would look clean.
 	//         With it, the head* fields describe the synced revision too.
 	whole := fmt.Sprintf("//%s/...#have", c.Client)
-	cmd := exec.CommandContext(ctx, c.bin(),
-		c.args("-ztag", "fstat", "-Ol",
-			"-T", "clientFile fileSize digest headAction",
-			whole)...)
+	cmd := exec.CommandContext(ctx, c.bin(), c.args(append(fstatArgs, whole)...)...)
 
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
@@ -73,8 +73,62 @@ func (c *Client) DepotState(ctx context.Context) (map[string]DepotFile, error) {
 	if err := cmd.Run(); err != nil {
 		return nil, fmt.Errorf("p4 fstat: %w: %s", err, strings.TrimSpace(stderr.String()))
 	}
+	return parseFstat(&stdout)
+}
 
-	out := make(map[string]DepotFile, 1<<14)
+// fstatArgs asks for exactly the fields parseFstat reads.
+var fstatArgs = []string{"-ztag", "fstat", "-Ol", "-T", "clientFile fileSize digest headAction"}
+
+// DepotStateUnder is DepotState restricted to the given local paths and
+// anything beneath them. A path the workspace has not synced is simply absent
+// from the result. Anything else p4 complains about is an error, so a caller
+// never mistakes a failed query for "the depot has nothing here".
+//
+// The result can hold entries outside the requested paths: a local name may
+// contain "...", which Perforce reads as a wildcard and offers no way to escape.
+func (c *Client) DepotStateUnder(ctx context.Context, paths []string) (map[string]DepotFile, error) {
+	// Paths go over stdin, one per line, so the command line cannot overflow.
+	var in strings.Builder
+	for _, p := range paths {
+		if strings.ContainsAny(p, "\r\n") {
+			return nil, fmt.Errorf("p4 fstat: path contains a line break: %q", p)
+		}
+		p = escapePath.Replace(p)
+		in.WriteString(p + "#have\n")
+		in.WriteString(p + string(filepath.Separator) + "...#have\n")
+	}
+	cmd := exec.CommandContext(ctx, c.bin(), c.args(append([]string{"-x", "-"}, fstatArgs...)...)...)
+	cmd.Stdin = strings.NewReader(in.String())
+
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	if err := cmd.Run(); err != nil {
+		return nil, fmt.Errorf("p4 fstat: %w: %s", err, strings.TrimSpace(stderr.String()))
+	}
+	for _, line := range strings.Split(stderr.String(), "\n") {
+		if line = strings.TrimSpace(line); line != "" && !meansAbsent(line) {
+			return nil, fmt.Errorf("p4 fstat: %s", line)
+		}
+	}
+	return parseFstat(&stdout)
+}
+
+// escapePath encodes the characters Perforce treats as syntax in a file
+// argument.
+var escapePath = strings.NewReplacer("%", "%25", "@", "%40", "#", "%23", "*", "%2A")
+
+// meansAbsent reports whether a p4 warning only says that the workspace has no
+// synced file at the path asked about.
+func meansAbsent(warning string) bool {
+	return strings.HasSuffix(warning, "file(s) not on client.") ||
+		strings.HasSuffix(warning, "file(s) not in client view.") ||
+		strings.HasSuffix(warning, "no such file(s).")
+}
+
+// parseFstat reads the tagged records of an fstat run with fstatArgs.
+func parseFstat(r io.Reader) (map[string]DepotFile, error) {
+	out := make(map[string]DepotFile)
 	var rec struct {
 		clientFile string
 		size       int64
@@ -88,12 +142,12 @@ func (c *Client) DepotState(ctx context.Context) (map[string]DepotFile, error) {
 		// A record we can't compare is not a clean/dirty signal; it's absence.
 		if rec.clientFile != "" && rec.haveSize && rec.digest != "" &&
 			!strings.Contains(rec.action, "delete") {
-			out[normPath(rec.clientFile)] = DepotFile{Size: rec.size, Digest: rec.digest}
+			out[normPath(rec.clientFile)] = DepotFile{Path: rec.clientFile, Size: rec.size, Digest: rec.digest}
 		}
 		rec.clientFile, rec.size, rec.digest, rec.action, rec.haveSize = "", 0, "", "", false
 	}
 
-	sc := bufio.NewScanner(&stdout)
+	sc := bufio.NewScanner(r)
 	sc.Buffer(make([]byte, 0, 64*1024), 4*1024*1024) // paths can be long
 	for sc.Scan() {
 		line := sc.Text()

@@ -3,6 +3,7 @@ package daemon
 import (
 	"encoding/json"
 	"net/http"
+	"time"
 )
 
 // Register wires the daemon's endpoints onto mux. Keeping this here (rather than
@@ -28,6 +29,10 @@ func (s *Server) handleSummary(w http.ResponseWriter, r *http.Request) {
 		"hashed":  res.Hashed,
 		"took_ms": res.Took.Milliseconds(),
 		"stale":   lastErr != nil, // last poll errored; cached answer is aging
+	}
+	if ok {
+		// How long ago every file was checked, not just the ones events named.
+		body["full_age_ms"] = time.Since(res.FullAt).Milliseconds()
 	}
 	if lastErr != nil {
 		body["error"] = lastErr.Error()

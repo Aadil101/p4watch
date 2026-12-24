@@ -6,11 +6,15 @@ meaning. Use these terms in code, comments, commits, and issues.
 
 ## Coined here
 
-- **re-anchor** — a full reconcile pass triggered by filesystem activity, as
-  opposed to one run by the backstop timer. It is *not* `p4 reconcile`, and it
-  is not incremental: a re-anchor re-walks the workspace and re-compares against
-  depot state. Say "re-anchor" for the operation, never "reconcile", so the
+- **re-anchor** — a full reconcile pass over the whole workspace, whatever
+  started it: the backstop, dropped events, or too many changes to recheck one by
+  one. It is *not* `p4 reconcile`. Say "re-anchor", never "reconcile", so the
   daemon's work is never confused with the Perforce command.
+- **recheck** — deciding again, from disk and depot state, only the paths that
+  filesystem events mentioned and whatever is beneath them. The cheap path. It
+  must always give the answer a re-anchor would.
+- **confirm** — a second recheck of newly dirty files shortly after the first,
+  because a sync writes a file before the server records it.
 - **backstop** — the periodic pass that runs regardless of events. It is the
   correctness guarantee: it bounds how long a missed event can keep the answer
   wrong. Events shrink the staleness window; the backstop is what makes the

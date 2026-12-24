@@ -86,10 +86,10 @@ func TestDiff(t *testing.T) {
 		key(samePath): {Size: 10, Digest: strings.Repeat("B", 32)},
 
 		// In depot, but nothing on disk maps to it: a local delete.
-		key(filepath.Join(root, "gone.txt")): {Size: 5, Digest: strings.Repeat("C", 32)},
+		key(filepath.Join(root, "gone.txt")): {Path: filepath.Join(root, "gone.txt"), Size: 5, Digest: strings.Repeat("C", 32)},
 	}
 
-	res, err := diff(context.Background(), root, depot)
+	res, err := diff(context.Background(), []string{root}, depot)
 	require.NoError(t, err)
 
 	want := map[string]string{
@@ -118,7 +118,7 @@ func TestDiffSorted(t *testing.T) {
 		writeFile(t, filepath.Join(root, name), "x")
 	}
 	// Empty depot: every file is Added, so we can assert purely on ordering.
-	res, err := diff(context.Background(), root, map[string]p4.DepotFile{})
+	res, err := diff(context.Background(), []string{root}, map[string]p4.DepotFile{})
 	require.NoError(t, err)
 
 	paths := make([]string, len(res.Changes))
@@ -135,7 +135,7 @@ func TestDiffCleanWorkspace(t *testing.T) {
 	writeFile(t, p, "matches the server")
 	depot := map[string]p4.DepotFile{key(p): depotOf(t, p)}
 
-	res, err := diff(context.Background(), root, depot)
+	res, err := diff(context.Background(), []string{root}, depot)
 	require.NoError(t, err)
 	assert.Zero(t, res.Count(), "clean workspace should report no changes: %v", res.Changes)
 }

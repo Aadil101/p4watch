@@ -4,9 +4,11 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strconv"
 	"testing"
 	"time"
 
+	"github.com/fsnotify/fsnotify"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -100,4 +102,70 @@ func TestWatcherSkipsNewMetadataDirs(t *testing.T) {
 	settle(tw)
 
 	assert.NotContains(t, tw.w.WatchList(), meta)
+}
+
+func TestWatcherTake(t *testing.T) {
+	root := t.TempDir()
+	tw := startWatcher(t, root)
+
+	file := filepath.Join(root, "f.txt")
+	touch(t, file)
+	require.True(t, poked(tw, 2*time.Second))
+	settle(tw)
+	paths, whole := tw.take()
+	assert.Equal(t, []string{file}, paths)
+	assert.False(t, whole)
+
+	paths, whole = tw.take()
+	assert.Empty(t, paths, "taken paths are forgotten")
+	assert.False(t, whole)
+
+	for i := range maxRecheck + 1 {
+		tw.note(filepath.Join(root, strconv.Itoa(i)))
+	}
+	_, whole = tw.take()
+	assert.True(t, whole, "too many paths to be worth listing")
+	_, whole = tw.take()
+	assert.False(t, whole)
+
+	tw.blind = true
+	_, whole = tw.take()
+	assert.True(t, whole, "an unwatchable directory makes every pass a full one")
+}
+
+// Losing events can mean losing the news that a directory exists, so recovery
+// has to find it and watch it as well as asking for a full pass.
+func TestWatcherRecoversFromDroppedEvents(t *testing.T) {
+	root := t.TempDir()
+	lost := filepath.Join(root, "lost")
+	require.NoError(t, os.Mkdir(lost, 0o755))
+	tw := startWatcher(t, root)
+	require.NoError(t, tw.w.Remove(lost)) // as if its Create event never came
+
+	tw.recoverFrom(fsnotify.ErrEventOverflow)
+	select {
+	case <-tw.force:
+	case <-time.After(2 * time.Second):
+		t.Fatal("no forced pass after dropped events")
+	}
+	_, whole := tw.take()
+	assert.True(t, whole)
+	assert.Contains(t, tw.w.WatchList(), lost)
+}
+
+// A name can be reused after the directory that had it moves away, and the watch
+// that followed the old directory must not pass for one on the new directory.
+func TestWatcherCoversReusedDirectoryName(t *testing.T) {
+	root := t.TempDir()
+	deep := filepath.Join(root, "d", "a", "b")
+	require.NoError(t, os.MkdirAll(deep, 0o755))
+	tw := startWatcher(t, root)
+
+	require.NoError(t, os.Rename(filepath.Join(root, "d"), filepath.Join(root, "moved")))
+	settle(tw)
+	require.NoError(t, os.MkdirAll(deep, 0o755))
+	settle(tw)
+
+	touch(t, filepath.Join(deep, "new.txt"))
+	assert.True(t, poked(tw, 2*time.Second), "change in the new directory")
 }
