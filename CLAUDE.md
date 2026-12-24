@@ -2,7 +2,7 @@
 
 A Go daemon that keeps a reconciled Perforce workspace-status answer warm and
 serves it over a local endpoint in constant time. See `README.md` for the problem
-and the architecture, and `CONTEXT.md` for the domain vocabulary — read them,
+and the architecture, and `CONTEXT.md` for the domain vocabulary. Read them;
 this file doesn't restate them. Decisions with their rationale live in two
 places: the **README** is canonical for the architecture and the correctness
 stance (events vs backstop, why an unknown answer is never reported as clean),
@@ -16,7 +16,7 @@ will drift.
 
 **Maintenance rule:** this file holds only what you can't learn by reading the
 repo. Durable conventions and decisions-plus-rationale, a line or two each. Not a
-status report — don't record what currently works or what's left to do.
+status report: don't record what currently works or what's left to do.
 
 ## Build and test
 
@@ -30,10 +30,10 @@ go vet ./...
 
 ## Conventions
 
-- **Tests use testify** — `require` for preconditions that must halt the test
+- **Tests use testify**: `require` for preconditions that must halt the test
   (`require.NoError` after setup), `assert` for the assertions under test. Never
   bare stdlib `t.Errorf` / `t.Fatalf`.
-- **No em-dashes anywhere in this repo** — code, comments, docs, commit messages.
+- **No em-dashes anywhere in this repo**: code, comments, docs, commit messages.
   Rephrase, or use a comma, parenthesis, or colon.
 - **Comments must be self-contained.** Never cite the internal design/vision doc
   from a source comment; a reader with only this repo has to be able to follow
@@ -46,7 +46,7 @@ go vet ./...
 - **Commit subjects: imperative and short for structural work** ("Extract daemon
   core into internal/daemon"). A commit that changes observable behaviour instead
   gets one sentence stating the new behaviour and why it matters to a caller. No
-  multi-paragraph bodies either way. (Inferred from existing history — correct me
+  multi-paragraph bodies either way. (Inferred from existing history; correct me
   if the long-subject commit was a one-off.)
 - **Ask before adding a dependency.** The point of this project is that it is a
   small, legible systems daemon; the module graph staying near-empty is part of
@@ -55,7 +55,7 @@ go vet ./...
 ## Positioning
 
 - **v1 is a correctness project, not a speed project.** The claim that matters is
-  being the first thing that is *both* correct and cheap to ask — the empty
+  being the first thing that is *both* correct and cheap to ask: the empty
   quadrant in the README's table. Lead with that, not with a speedup multiplier
   over `p4 reconcile`; the multiplier is a consequence, and quoting it invites an
   argument about benchmark conditions rather than about the idea.

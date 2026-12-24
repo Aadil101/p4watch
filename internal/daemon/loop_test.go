@@ -51,7 +51,7 @@ func (h *loopHarness) waitForCount(t *testing.T, want int64, within time.Duratio
 		}
 		time.Sleep(2 * time.Millisecond)
 	}
-	t.Fatalf("timeout waiting for anchor count >= %d, got %d", want, h.count.Load())
+	require.FailNowf(t, "timeout waiting for anchors", "want at least %d, got %d", want, h.count.Load())
 }
 
 // The loop must run one pass immediately, before any event, so the daemon has a

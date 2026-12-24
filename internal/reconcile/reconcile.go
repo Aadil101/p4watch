@@ -3,11 +3,11 @@
 // server's view (from package p4) and the files on disk, it decides what is
 // "dirty": changed, added, or deleted relative to the depot.
 //
-// The comparison is cheap by design. The server hands us a size and digest per
-// file, so most files are settled by a stat alone: if the on-disk size differs
-// from the depot size, the file is dirty and no hashing is needed. Only files
-// whose size still matches are hashed, and only those. That keeps a full pass
-// dominated by stat() rather than I/O.
+// The server hands us a size and digest per file. If the on-disk size differs
+// from the depot size, the file is dirty and is never opened. If the size
+// matches, only the content can tell, so the file is read and hashed. In a mostly
+// clean workspace that is nearly every file, so a full pass costs about one read
+// of the workspace. Recheck avoids that cost by looking only at the given paths.
 package reconcile
 
 import (

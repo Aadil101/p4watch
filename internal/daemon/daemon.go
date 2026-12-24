@@ -5,10 +5,11 @@
 // process or a socket.
 //
 // The design rule that makes this honest: the daemon never reports a confident
-// "clean" unless a reconcile pass actually succeeded. Until the first pass
-// completes, or after one fails, its state is "unknown", a distinct answer a
-// caller (like a shell prompt) must render differently from clean. A cheap
-// wrong "all clear" is the one failure this tool exists to avoid.
+// "clean" that its latest check did not back up. Until a first pass succeeds,
+// the answer is "unknown". If a later pass or recheck fails, the last good
+// answer is kept but marked "stale" until one succeeds. A caller (like a shell
+// prompt) must render both differently from clean. A cheap wrong "all clear" is
+// the one failure this tool exists to avoid.
 //
 // Freshness comes from two sources. Filesystem events (see treeWatcher) say
 // which paths to recheck, so the answer tracks edits within a debounce window at

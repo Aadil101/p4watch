@@ -6,55 +6,57 @@ meaning. Use these terms in code, comments, commits, and issues.
 
 ## Coined here
 
-- **re-anchor** — a full reconcile pass over the whole workspace, whatever
+- **re-anchor**: a full reconcile pass over the whole workspace, whatever
   started it: the backstop, dropped events, or too many changes to recheck one by
   one. It is *not* `p4 reconcile`. Say "re-anchor", never "reconcile", so the
   daemon's work is never confused with the Perforce command.
-- **recheck** — deciding again, from disk and depot state, only the paths that
+- **recheck**: deciding again, from disk and depot state, only the paths that
   filesystem events mentioned and whatever is beneath them. The cheap path. It
   must always give the answer a re-anchor would.
-- **confirm** — a second recheck of newly dirty files shortly after the first,
+- **confirm**: a second recheck of newly dirty files shortly after the first,
   because a sync writes a file before the server records it.
-- **backstop** — the periodic pass that runs regardless of events. It is the
+- **backstop**: the periodic pass that runs regardless of events. It is the
   correctness guarantee: it bounds how long a missed event can keep the answer
   wrong. Events shrink the staleness window; the backstop is what makes the
   window finite.
-- **the answer** — the cached reconcile result the daemon serves. Callers ask
+- **the answer**: the cached reconcile result the daemon serves. Callers ask
   for the answer; they never trigger a pass.
 
 ## Overloaded by Perforce, pinned here
 
-- **client** — Perforce uses this for the connection, the workspace name
+- **client**: Perforce uses this for the connection, the workspace name
   (`P4CLIENT`), and the workspace itself. In this codebase, `Client` is the
   connection struct; the workspace name is the `Client.Client` field, and the
   on-disk location is `Client.Root`. In prose, say **workspace** for the files on
   disk and **client name** for the `P4CLIENT` string. Never bare "client" in
   prose.
-- **reconcile** — bare, this means the Perforce command `p4 reconcile`. For what
+- **reconcile**: bare, this means the Perforce command `p4 reconcile`. For what
   the daemon does, say **reconcile pass** or **re-anchor**.
-- **depot state** — the server's view of what every file should be: size plus
+- **depot state**: the server's view of what every file should be: size plus
   content digest at the revision the workspace last synced (`#have`), from
   `p4 fstat -Ol`. Not the head revision: another user's submit is not a local
   change. Not "server state", not "remote".
 
 ## Core terms
 
-- **dirty set** — the files that differ from depot state. The daemon's output.
-- **settled** — a file resolved as unchanged without hashing it, because its size
-  already differs (or matches under the size-first comparison). Most files settle
-  on a `stat` alone.
-- **known** — whether a reconcile pass has ever succeeded. `known: false` means
+- **dirty set**: the files that differ from depot state. The daemon's output.
+- **settled**: a file whose clean or dirty verdict has been decided. A size that
+  differs from depot state settles it as dirty without opening it; a size that
+  matches means it must be hashed. In a mostly clean workspace a re-anchor hashes
+  nearly every file.
+- **known**: whether a reconcile pass has ever succeeded. `known: false` means
   *unknown*, and a caller MUST render it differently from clean. A cheap wrong
   "all clear" is the failure this tool exists to prevent, so never describe an
   unknown answer as clean, empty, or zero.
-- **stale** — the answer is from a completed pass, but that pass is older than
-  the freshness the caller asked for. Distinct from unknown.
-- **debounce** — how long the watcher waits for edits to settle before
+- **stale**: the latest pass or recheck failed, so the answer is the last good one
+  and may be missing changes. Cleared by the next success. Distinct from unknown,
+  and a stale "clean" must not be shown as clean.
+- **debounce**: how long the watcher waits for edits to settle before
   re-anchoring.
 
 ## Vocabulary to avoid
 
-- "sync" — means something specific and different in Perforce (`p4 sync` pulls
+- "sync": means something specific and different in Perforce (`p4 sync` pulls
   from the server). This daemon never syncs.
-- "scan" / "index" — vague about whether the server was consulted. Say
+- "scan" / "index": vague about whether the server was consulted. Say
   **reconcile pass** or **workspace walk**.

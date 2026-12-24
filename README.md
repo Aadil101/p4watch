@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/Aadil101/p4watch/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Aadil101/p4watch/actions/workflows/ci.yml)
 
-A background daemon that answers **"what in my workspace differs from the server?"** for a Perforce client, and serves the answer over a local endpoint in constant time.
+A background daemon that answers **"what in my workspace differs from what I last synced?"** for a Perforce client, and serves the answer over a local endpoint in constant time.
 
 Think `git status`, but for Perforce, where the equivalent question is genuinely expensive.
 
@@ -40,9 +40,9 @@ Our daemon is built to be the first thing that is **both correct and cheap to as
                      └────────────────────────────────┘
 ```
 
-The comparison is cheap because the server reports a size and content digest for every file at the revision you last synced (`p4 fstat -Ol` with `#have`), so most files are settled by a `stat` alone (only files whose size still matches the server have to be read and hashed).
+The server reports a size and content digest for every file at the revision you last synced (`p4 fstat -Ol` with `#have`), so one query supplies the whole depot side of the comparison. A file whose size differs is dirty without being opened. A file whose size matches has to be read and hashed, and in a mostly clean workspace that is nearly all of them. So a full pass is not cheap: it reads the workspace. What is cheap is asking, because the answer is cached, and keeping it fresh, because an edit rechecks only the paths it touched.
 
-**Correctness comes first, speed second.** The daemon caches the result of a full reconcile pass and never reports a confident "clean" unless a pass has actually succeeded: until the first pass completes, or after one fails, its answer is *unknown* (`known: false`), which a caller must render differently from clean. A cheap wrong "all clear" is the exact failure this tool exists to avoid.
+**Correctness comes first, speed second.** The daemon caches the result of a full reconcile pass and never reports a confident "clean" that its latest check did not back up. Until a first pass succeeds, the answer is *unknown* (`known: false`). If a later pass or recheck fails, the daemon keeps the last good answer but marks it *stale* (`stale: true`) until one succeeds. A caller must render both differently from clean. A cheap wrong "all clear" is the exact failure this tool exists to avoid.
 
 **Freshness comes from two sources, and only one of them is load-bearing.** A filesystem watch says which paths to look at again, so the answer tracks an edit within about the debounce interval, at a cost proportional to the edit. A periodic *backstop* runs the full pass regardless, so a change that produced no event can never keep the answer wrong for longer than the backstop interval. Events shrink the staleness window; the backstop, not the events, is the correctness guarantee. An idle workspace costs nothing between backstops.
 
