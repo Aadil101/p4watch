@@ -45,6 +45,10 @@ const (
 // workspace at a few thousand paths; this stays clear of that point.
 const maxRecheck = 1000
 
+// recheckTimeout is far more than a recheck needs. The answer looks current until
+// the recheck ends, so a server that hangs must not hold it there for long.
+const recheckTimeout = 30 * time.Second
+
 // Config tunes the re-anchor loop. Zero fields take the package defaults.
 type Config struct {
 	Backstop time.Duration // periodic re-anchor; the missed-event safety net
@@ -309,12 +313,13 @@ func (s *Server) refresh(parent context.Context, paths []string, whole bool) (do
 		}
 	}
 
-	ctx, cancel := context.WithTimeout(parent, 5*time.Minute)
+	ctx, cancel := context.WithTimeout(parent, recheckTimeout)
 	defer cancel()
 	r, err := reconcile.Recheck(ctx, s.client, prev, paths)
 	if err != nil {
 		// The paths have already been taken, so nothing short of a full pass
-		// would revisit them.
+		// would revisit them. Until it succeeds, the answer is missing a change.
+		s.fail(err)
 		log.Printf("recheck failed, running a full pass: %v", err)
 		s.anchor(parent)
 		return nil
