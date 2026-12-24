@@ -135,10 +135,12 @@ func (tw *treeWatcher) run(ctx context.Context) {
 
 // handle turns one raw event into the paths to recheck and a poke.
 func (tw *treeWatcher) handle(ev fsnotify.Event) {
-	if ev.Name == "" {
+	if !filepath.IsAbs(ev.Name) {
 		// The kqueue backend can deliver an event for a watch it has
-		// already forgotten, with no path. Something changed and we
-		// cannot say where, so only a full pass covers it.
+		// already forgotten, with no path. If that was a removal, it goes
+		// on to report ".", which is the daemon's own working directory
+		// and not part of the workspace. Something changed and we cannot
+		// say where, so only a full pass covers it.
 		tw.noteWhole()
 		tw.signal(tw.pokes)
 		return

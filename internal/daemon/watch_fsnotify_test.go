@@ -43,16 +43,24 @@ func TestWatcherRecoversFromDroppedEvents(t *testing.T) {
 	assert.Contains(t, tw.w.WatchList(), lost)
 }
 
-// An event that does not say where it happened must lead to a full pass, and
-// must not put an empty path among those to recheck.
+// An event that does not say where it happened must lead to a full pass. It must
+// not add a path to recheck, or a watch on the daemon's own working directory.
 func TestWatcherChecksEverythingAfterEventWithoutPath(t *testing.T) {
-	tw := startWatcher(t, t.TempDir())
-	settle(tw)
-	tw.take()
+	for name, ev := range map[string]fsnotify.Event{
+		"empty": {Op: fsnotify.Remove},
+		"dot":   {Name: ".", Op: fsnotify.Create},
+	} {
+		t.Run(name, func(t *testing.T) {
+			tw := startWatcher(t, t.TempDir())
+			settle(tw)
+			tw.take()
 
-	tw.handle(fsnotify.Event{Op: fsnotify.Remove})
-	require.True(t, poked(tw, 2*time.Second))
-	paths, whole := tw.take()
-	assert.True(t, whole)
-	assert.Empty(t, paths)
+			tw.handle(ev)
+			require.True(t, poked(tw, 2*time.Second))
+			paths, whole := tw.take()
+			assert.True(t, whole)
+			assert.Empty(t, paths)
+			assertNotWatched(t, tw, ".")
+		})
+	}
 }
