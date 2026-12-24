@@ -139,3 +139,33 @@ func TestLoopConfirmsOnRequest(t *testing.T) {
 	time.Sleep(150 * time.Millisecond)
 	assert.Equal(t, int64(1), h.confirms.Load())
 }
+
+// A full pass can take longer than the backstop interval. The next one is then
+// overdue as soon as it ends, and must still not keep edits waiting.
+func TestLoopSlowBackstopDoesNotHoldUpEvents(t *testing.T) {
+	for range 20 {
+		s := New(nil, Config{Backstop: 20 * time.Millisecond, Debounce: time.Millisecond})
+		pokes := make(chan struct{}, 1)
+		handled := make(chan int, 1)
+		ctx, cancel := context.WithCancel(context.Background())
+		done := make(chan struct{})
+		n := 0 // full passes so far; only the loop touches it
+		go func() {
+			defer close(done)
+			s.loop(ctx, pokes, nil, passes{
+				full: func() {
+					if n++; n == 2 {
+						pokes <- struct{}{} // an edit during a backstop pass
+					}
+					time.Sleep(40 * time.Millisecond)
+				},
+				events:  func() bool { handled <- n; return false },
+				confirm: func() bool { return false },
+			})
+		}()
+		// A slow machine may fit in one more pass while the edit settles.
+		assert.LessOrEqual(t, <-handled, 3, "full passes before the edit was looked at")
+		cancel()
+		<-done
+	}
+}

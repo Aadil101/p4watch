@@ -278,6 +278,10 @@ func (s *Server) loop(ctx context.Context, pokes, force <-chan struct{}, p passe
 
 		case <-backstop.C:
 			p.full()
+			// Count from the end of the pass. Were a pass to outlast the
+			// interval, the next would always be due, and waiting edits would
+			// have to win a coin toss to be looked at.
+			backstop.Reset(s.backstop)
 		}
 	}
 }
